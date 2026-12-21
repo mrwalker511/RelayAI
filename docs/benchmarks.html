@@ -325,11 +325,25 @@ tracked source file into every call and pay full input price each time.
 Relay pays full price on turn 1, then the cache-eligible prefix
 (<code>STATIC_BLOCK</code> + <code>STATE_LAYER</code>) at 0.1× (Anthropic&#39;s cache-read ratio) on
 turns 2–5, with only <code>DYNAMIC_INPUT</code> at full price.</p>
-<pre><code class="language-bash">pnpm build
+<p>To reproduce the tables below, use the pinned commit. Later commits change the
+corpus and the zone contents, so their numbers will differ.</p>
+<pre><code class="language-bash">git checkout cea85eb
+pnpm install --frozen-lockfile &amp;&amp; pnpm build
+alias relay=&quot;node $PWD/packages/cli/dist/index.js&quot;
 relay init &amp;&amp; relay session start
-pnpm sigmap        # optional: structural snapshot for the static zone
+
+# Mode A: hierarchical context
+relay context build
+# set &quot;context.hierarchical&quot;: true in .relay/config.json
+pnpm run bench
+
+# Mode B: sigmap snapshot
+# set &quot;context.hierarchical&quot;: false in .relay/config.json
+pnpm sigmap
 pnpm run bench
 </code></pre>
+<p>Start from a checkout with no existing <code>.relay/</code> directory: leftover session
+history or memory changes the zone sizes.</p>
 <h3>Mode A — hierarchical context (<code>context.hierarchical: true</code>)</h3>
 <p>Trunk summary in <code>STATIC_BLOCK</code>; prompt-selected domain branches ride in
 <code>DYNAMIC_INPUT</code> so they never bust the prefix.</p>
@@ -487,6 +501,13 @@ composed ever invalidated the cache.</p>
 <hr>
 <h2>Caveats — read before quoting</h2>
 <ul>
+<li><strong>No control run without Relay.</strong> The measured 72.7% compares the billed
+calls with the same tokens priced as if nothing were cached. The provider CLI
+does its own prompt caching, so this is not the saving Relay adds on top.</li>
+<li><strong>Tier 1 assumes a 100% cache hit on turns 2–5</strong> and ignores the cache-write
+surcharge and output tokens. It is a model, not a bill.</li>
+<li><strong>Tier 2 cannot be re-derived from this repository.</strong> The audit ledger from
+that run is not committed; only the report above is recorded.</li>
 <li><strong>The synthetic baseline is deliberately naive.</strong> Real coding agents don&#39;t
 concatenate the whole repo; they read files selectively. The synthetic
 comparison isolates what Relay&#39;s <em>assembly strategy</em> saves versus

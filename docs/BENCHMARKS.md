@@ -31,12 +31,28 @@ Relay pays full price on turn 1, then the cache-eligible prefix
 (`STATIC_BLOCK` + `STATE_LAYER`) at 0.1× (Anthropic's cache-read ratio) on
 turns 2–5, with only `DYNAMIC_INPUT` at full price.
 
+To reproduce the tables below, use the pinned commit. Later commits change the
+corpus and the zone contents, so their numbers will differ.
+
 ```bash
-pnpm build
+git checkout cea85eb
+pnpm install --frozen-lockfile && pnpm build
+alias relay="node $PWD/packages/cli/dist/index.js"
 relay init && relay session start
-pnpm sigmap        # optional: structural snapshot for the static zone
+
+# Mode A: hierarchical context
+relay context build
+# set "context.hierarchical": true in .relay/config.json
+pnpm run bench
+
+# Mode B: sigmap snapshot
+# set "context.hierarchical": false in .relay/config.json
+pnpm sigmap
 pnpm run bench
 ```
+
+Start from a checkout with no existing `.relay/` directory: leftover session
+history or memory changes the zone sizes.
 
 ### Mode A — hierarchical context (`context.hierarchical: true`)
 
@@ -121,6 +137,13 @@ composed ever invalidated the cache.
 
 ## Caveats — read before quoting
 
+- **No control run without Relay.** The measured 72.7% compares the billed
+  calls with the same tokens priced as if nothing were cached. The provider CLI
+  does its own prompt caching, so this is not the saving Relay adds on top.
+- **Tier 1 assumes a 100% cache hit on turns 2–5** and ignores the cache-write
+  surcharge and output tokens. It is a model, not a bill.
+- **Tier 2 cannot be re-derived from this repository.** The audit ledger from
+  that run is not committed; only the report above is recorded.
 - **The synthetic baseline is deliberately naive.** Real coding agents don't
   concatenate the whole repo; they read files selectively. The synthetic
   comparison isolates what Relay's *assembly strategy* saves versus

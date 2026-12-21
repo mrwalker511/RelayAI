@@ -396,6 +396,14 @@ relay completion fish | source    # fish — add to ~/.config/fish/config.fish
 <pre><code class="language-json">{
   &quot;provider&quot;: {
     &quot;default&quot;: &quot;claude&quot;,
+    &quot;commands&quot;: { &quot;claude&quot;: [&quot;claude&quot;] }
+  }
+}
+</code></pre>
+<p>For unattended automation (e.g. CI pipelines) where you control the prompt content, you can instead use:</p>
+<pre><code class="language-json">{
+  &quot;provider&quot;: {
+    &quot;default&quot;: &quot;claude&quot;,
     &quot;commands&quot;: { &quot;claude&quot;: [&quot;claude&quot;, &quot;--dangerously-skip-permissions&quot;] }
   }
 }

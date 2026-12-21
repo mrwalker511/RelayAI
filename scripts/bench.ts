@@ -15,7 +15,8 @@
  * (relay init && relay session start, plus pnpm sigmap for the snapshot).
  */
 
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   listTrackedFiles,
@@ -58,22 +59,27 @@ function fmt(n: number): string {
 }
 
 void (async () => {
-  // Tokenizer: match the target repo's Relay config so both sides use the
-  // same estimator.
-  let tokenizerOptions: TokenEstimateOptions | undefined;
-  try {
-    const cfg = RelayConfigSchema.parse(
-      JSON.parse(readFileSync(join(cwd, ".relay", "config.json"), "utf8"))
-    );
-    tokenizerOptions = { provider: cfg.tokens.provider, model: cfg.tokens.model };
-  } catch {
-    // fall back to default tokenizer
+  // Fail loudly on an unprepared repo: without a workspace the zones are nearly
+  // empty, which would report a flattering but meaningless reduction.
+  for (const file of ["config.json", "session.json"]) {
+    if (!existsSync(join(cwd, ".relay", file))) {
+      throw new Error(`${join(cwd, ".relay", file)} not found. Run: relay init && relay session start`);
+    }
   }
+
+  // Tokenizer: match the target repo's Relay config so both sides use the
+  // same estimator. An invalid config is an error, not a silent default.
+  const cfg = RelayConfigSchema.parse(
+    JSON.parse(readFileSync(join(cwd, ".relay", "config.json"), "utf8"))
+  );
+  const tokenizerOptions: TokenEstimateOptions = { provider: cfg.tokens.provider, model: cfg.tokens.model };
+  const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd, encoding: "utf8" }).trim();
+  const mode = cfg.context.hierarchical ? "hierarchical" : "flat";
 
   // Naive baseline: every tracked source file concatenated into every call.
   let baselineText = "";
   let baselineFileCount = 0;
-  for (const rel of listTrackedFiles(cwd).slice(0, 500)) {
+  for (const rel of listTrackedFiles(cwd)) {
     const ext = rel.slice(rel.lastIndexOf("."));
     if (
       rel.includes("node_modules/") || rel.includes("dist/") ||
@@ -84,6 +90,10 @@ void (async () => {
       baselineText += readFileSync(join(cwd, rel), "utf8") + "\n";
       baselineFileCount++;
     } catch { /* binary or unreadable — skip */ }
+  }
+
+  if (baselineFileCount === 0) {
+    throw new Error(`No tracked source files in ${cwd}; nothing to compare against.`);
   }
 
   interface TurnRow {
@@ -143,6 +153,7 @@ void (async () => {
   console.log();
   console.log(`Relay synthetic bench  ${cwd}`);
   console.log(`Baseline corpus: ${baselineFileCount} tracked source files`);
+  console.log(`Commit: ${commit}  Context mode: ${mode}`);
   console.log();
   console.log("turn  static  state  dynamic  relay-total  baseline");
   for (const r of rows) {
@@ -164,6 +175,9 @@ void (async () => {
   console.log();
   console.log(JSON.stringify({
     cwd,
+    commit,
+    context_mode: mode,
+    baseline_files: baselineFileCount,
     prefix_stable: prefixStable,
     turns: rows.map(({ static_hash: _s, state_hash: _t, ...rest }) => rest),
     session: {

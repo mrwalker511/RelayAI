@@ -5,10 +5,12 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { runMcpServer } from "./mcp-server.js";
+import { registerDashboardCommand } from "./dashboard.js";
 import { BASH_COMPLETION, ZSH_COMPLETION, FISH_COMPLETION, installHint } from "./completions.js";
 import {
   DEFAULT_RELAY_CONFIG,
   loadRelayConfig,
+  DEFAULT_CACHED_PRICE_RATIO,
   buildPromptPayload,
   buildStaticBlock,
   buildDynamicInput,
@@ -42,6 +44,7 @@ import {
   filterAuditLog,
   parseProviderUsage,
   computeMeasuredSavings,
+  measuredCacheHitRate,
   summarizePrefixStability,
   projectSavingsFromHistory
 } from "@relay-cache/core";
@@ -524,7 +527,9 @@ program.command("ask")
       try { provider = createShellProvider(providerName, cfg); }
       catch (err) { process.stderr.write(`${(err as Error).message}\n`); process.exit(1); }
       if (options.measure) provider = provider.withMeasure();
+      const startedAt = performance.now();
       const result = await provider.sendPrompt(payload, { capture: options.measure });
+      const durationMs = Math.round(performance.now() - startedAt);
       const exitCode = result.exitCode;
 
       let usage: ProviderUsage | null = null;
@@ -555,6 +560,7 @@ program.command("ask")
         budget_tokens: budget.tokens,
         prompt_chars: prompt.length,
         provider_exit_code: exitCode,
+        duration_ms: durationMs,
         ...ledgerFields,
         ...(usage ? {
           usage_source: "provider",
@@ -1065,7 +1071,7 @@ context.command("build")
 program.command("audit")
   .description("Inspect the structured audit log.")
   .option("--tail <n>", "Show last N entries", "20")
-  .option("--event <type>", "Filter by event type (ask, session_start, session_end, gc_run, anomaly, budget_warning, budget_blocked)")
+  .option("--event <type>", "Filter by event type (ask, session_start, session_end, gc_run, anomaly, budget_warning, budget_blocked, usage, mcp_call)")
   .option("--session <id>", "Filter by session ID")
   .option("--json", "Output raw NDJSON instead of a formatted table")
   .action((options: { tail?: string; event?: string; session?: string; json?: boolean }) => {
@@ -1152,7 +1158,7 @@ program.command("savings")
     const events = readAuditLog(auditLogPath);
     const stability = summarizePrefixStability(events, opts.session);
     const pricingDefined = opts.inputCostPerMillion !== undefined;
-    const cachedInputCostPerMillion = opts.cachedInputCostPerMillion ?? (opts.inputCostPerMillion ?? 0) * 0.1;
+    const cachedInputCostPerMillion = opts.cachedInputCostPerMillion ?? (opts.inputCostPerMillion ?? 0) * DEFAULT_CACHED_PRICE_RATIO;
     const measured = pricingDefined ? computeMeasuredSavings(events, {
       inputCostPerMillion: opts.inputCostPerMillion!,
       cachedInputCostPerMillion,
@@ -1174,8 +1180,7 @@ program.command("savings")
     const out: string[] = [];
     out.push("MEASURED (from recorded provider usage)");
     if (measured && measured.callsWithUsage > 0) {
-      const totalSeenTokens = measured.totalInputTokens + measured.totalCachedInputTokens + measured.totalCacheCreationTokens;
-      const hitRate = totalSeenTokens > 0 ? measured.totalCachedInputTokens / totalSeenTokens : 0;
+      const hitRate = measuredCacheHitRate(measured) ?? 0;
       const savingsPct = measured.baselineCost > 0 ? measured.savings / measured.baselineCost : 0;
       out.push(`  calls with usage:     ${measured.callsWithUsage}`);
       out.push(`  cache hit rate:       ${pct(hitRate)}`);
@@ -1215,6 +1220,8 @@ program.command("savings")
     if (!measured || measured.callsWithUsage === 0) out.push("  No measured usage recorded — projection above is grounded in real prefix stability but uses the estimator for tokens.");
     process.stdout.write(out.join("\n") + "\n");
   });
+
+registerDashboardCommand(program);
 
 program
   .command("completion")

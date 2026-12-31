@@ -10,6 +10,21 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+/** Cache reads as a share of the input price, when no cached price is given. */
+export const DEFAULT_CACHED_PRICE_RATIO = 0.1;
+
+/** An event that carries token usage reported by a provider or entered by hand. */
+export function isUsageEvent(e: AuditEvent): boolean {
+  return (e.event === "ask" || e.event === "usage")
+    && e.usage_source !== undefined
+    && asNumber(e.usage_input_tokens) !== undefined;
+}
+
+/** All input tokens of a call: uncached, cache reads and cache writes. Missing counts are zero. */
+export function inputTokenSum(input: unknown, cached: unknown, cacheCreation: unknown): number {
+  return (asNumber(input) ?? 0) + (asNumber(cached) ?? 0) + (asNumber(cacheCreation) ?? 0);
+}
+
 export interface PrefixStabilitySummary {
   asks: number;
   stableAsks: number;
@@ -55,11 +70,7 @@ export function computeMeasuredSavings(
   pricing: MeasuredPricing,
   sessionId?: string
 ): MeasuredSavingsResult {
-  const candidates = events.filter((e) => {
-    if (sessionId && e.session_id !== sessionId) return false;
-    if (e.usage_source === undefined) return false;
-    return e.event === "ask" || e.event === "usage";
-  });
+  const candidates = events.filter((e) => (!sessionId || e.session_id === sessionId) && isUsageEvent(e));
 
   let totalInputTokens = 0;
   let totalCachedInputTokens = 0;
@@ -96,6 +107,14 @@ export function computeMeasuredSavings(
     cacheCreationCost: cost.cacheCreationCost,
     outputCost: cost.outputCost
   };
+}
+
+/** Share of all input tokens served from cache, or null when no input tokens were recorded. */
+export function measuredCacheHitRate(
+  totals: Pick<MeasuredSavingsResult, "totalInputTokens" | "totalCachedInputTokens" | "totalCacheCreationTokens">
+): number | null {
+  const seen = inputTokenSum(totals.totalInputTokens, totals.totalCachedInputTokens, totals.totalCacheCreationTokens);
+  return seen > 0 ? totals.totalCachedInputTokens / seen : null;
 }
 
 export interface ProjectedSavingsResult {

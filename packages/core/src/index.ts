@@ -28,3 +28,5 @@ export * from "./doctor.js";
 export * from "./workspace-context.js";
 export * from "./audit/audit-log.js";
 export * from "./audit/savings.js";
+export * from "./audit/mcp-call.js";
+export * from "./dashboard/dashboard-data.js";

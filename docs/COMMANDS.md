@@ -49,7 +49,7 @@ Without a provider, Relay prints the assembled payload between `---BEGIN RELAY P
 | `--include-timestamp` | Include ISO timestamp in the `DYNAMIC_INPUT` zone. |
 | `--measure` | Capture the provider's reported token usage into the audit ledger for **measured** savings. Tees provider stdout (you still see it) and parses usage; the `claude` builtin auto-adds `--output-format json` and the `codex` and `llama.cpp` builtins auto-add `--json`. Codex reports `input_tokens` inclusive of cached, which Relay normalizes to uncached input. Providers that don't emit parseable usage (e.g. Copilot): record it with `relay usage record`. |
 
-Every `relay ask` also writes per-call ledger fields to the audit log — `prefix_hash`, per-zone token counts, the `tokenizer` used, and `prefix_stable` (whether the cacheable prefix matched the previous call). These power `relay savings`.
+Every `relay ask` also writes per-call ledger fields to the audit log: `prefix_hash`, per-zone token counts, the `tokenizer` used, and `prefix_stable` (whether the cacheable prefix matched the previous call). Calls that reach a provider also record `duration_ms`. These power `relay savings` and `relay dashboard`.
 
 ---
 
@@ -69,6 +69,29 @@ Reports prompt-cache savings from the audit log in two clearly-labeled sections:
 - **PROJECTED FROM HISTORY** — the **measured** prefix-stability rate (fraction of repeat calls whose cacheable prefix was unchanged) fed into the zone estimator. A projection, not a measurement.
 
 **Options:** `--input-cost-per-million <n>`, `--cached-input-cost-per-million <n>`, `--cache-creation-cost-per-million <n>` (default: input × 1.25), `--output-cost-per-million <n>` (default: 0), `--session <id>`, `--json`.
+
+---
+
+## `relay dashboard`
+
+Serves a live, read-only status page for a second screen. Run it from the project root and open the printed URL (`http://localhost:4777` by default). The browser is not opened for you. When Relay runs in WSL, open the URL in a Windows browser.
+
+```bash
+relay dashboard
+relay dashboard --port 4800 --input-cost-per-million 3
+```
+
+| Option | Description |
+|---|---|
+| `--port <n>` | Port to listen on (default 4777). |
+| `--input-cost-per-million <n>` | Also show estimated dollar savings at this input price. Cached tokens are priced at 10% of it, as in `relay savings`. |
+
+The page shows status, the size of each context zone against your token limits, the share of input tokens reused, call durations, tokens reused, and recent activity. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.
+
+- Cache and savings figures are **measured** and need `relay ask --measure` or `relay usage record`. Context sizes are **estimated** by Relay's tokenizer, without a prompt.
+- Call durations are recorded for `relay ask --provider` calls.
+- The server listens on `127.0.0.1` only, accepts only `GET`, and rejects other `Host` headers. It never sends prompts, diffs, file contents, or semantic state.
+- Token limits come from `.relay/config.json`. `RELAY_BASE_CONFIG` is not applied to the context panel.
 
 ---
 

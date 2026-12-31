@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readRelayWorkspace } from "@relay-cache/core";
+import { createDashboardSource, readRelayWorkspace } from "@relay-cache/core";
 import { createRelayMcpServer } from "./mcp-server.js";
 
 const distDir = dirname(fileURLToPath(import.meta.url));
@@ -827,6 +827,7 @@ test("relay ask --measure parses provider usage into the audit ledger", { skip: 
   assert.equal(ev.usage_cache_creation_tokens, 5);
   assert.equal(ev.usage_output_tokens, 20);
   assert.equal(typeof ev.prefix_hash, "string");
+  assert.equal(typeof ev.duration_ms, "number");
 });
 
 test("relay ask --provider codex --measure normalizes Codex usage and feeds savings", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
@@ -1013,6 +1014,36 @@ test("relay completion exits nonzero for unknown shell", { skip: canSpawnNode ? 
   assert.match(result.stderr, /Unknown shell 'powershell'/);
 });
 
+test("relay mcp records each tool call in the audit ledger", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+  const cwd = tempGitWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+
+  await withMcpServer(cwd, async (request) => {
+    await request("tools/call", { name: "get_prompt_payload", arguments: { prompt: "SECRET_PROMPT_TEXT" } });
+  });
+
+  const log = readFileSync(join(cwd, ".relay", "audit.log"), "utf8");
+  assert.doesNotMatch(log, /SECRET_PROMPT_TEXT|export const app/);
+  const event = JSON.parse(log.trim()) as Record<string, unknown>;
+  assert.equal(event.event, "mcp_call");
+  assert.equal(event.tool, "get_prompt_payload");
+  assert.equal(event.ok, true);
+  assert.equal(typeof event.duration_ms, "number");
+  assert.equal(typeof event.static_block_tokens, "number");
+});
+
+test("relay mcp tool calls still succeed when the audit log cannot be written", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+  const cwd = tempGitWorkspace();
+  mkdirSync(join(cwd, ".relay", "audit.log"), { recursive: true });
+
+  await withMcpServer(cwd, async (request) => {
+    const response = await request("tools/call", { name: "get_token_budget", arguments: {} });
+    const result = response.result as { isError?: boolean; content: Array<{ text: string }> };
+    assert.notEqual(result.isError, true);
+    assert.match(result.content[0].text, /"budget"/);
+  });
+});
+
 for (const hierarchical of [false, true]) {
   test(`every command agrees with the session baseline (hierarchical: ${hierarchical})`, { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
     const cwd = tempGitWorkspace();
@@ -1053,3 +1084,23 @@ for (const hierarchical of [false, true]) {
     assert.equal(readRelayWorkspace({ cwd }).prefix.current_hash, baseline);
   });
 }
+
+test("the dashboard and relay ask use the same limits from RELAY_BASE_CONFIG", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
+  const cwd = tempGitWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+  const basePath = join(tempWorkspace(), "base.json");
+  writeFileSync(basePath, JSON.stringify({ tokens: { warningLimit: 1, requireConfirmationAbove: 2, hardLimit: 3 } }));
+  const previous = process.env["RELAY_BASE_CONFIG"];
+  process.env["RELAY_BASE_CONFIG"] = basePath;
+  try {
+    const { result } = runRelay(["ask", "hello"], cwd);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /exceeds hard limit of 3 tokens/);
+    const data = createDashboardSource({ cwd })();
+    assert.deepEqual(data.context?.limits, { warning: 1, confirm: 2, hard: 3 });
+    assert.equal(data.context?.budget_status, "blocked");
+  } finally {
+    if (previous === undefined) delete process.env["RELAY_BASE_CONFIG"];
+    else process.env["RELAY_BASE_CONFIG"] = previous;
+  }
+});

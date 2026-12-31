@@ -5,7 +5,7 @@ _relay() {
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
 
-  local top_cmds="init session ask diff doctor mcp cache tokens gc context audit usage savings completion"
+  local top_cmds="init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion"
 
   # Enum completions for specific option flags
   case "$prev" in
@@ -13,7 +13,7 @@ _relay() {
       COMPREPLY=( $(compgen -W "full summarized auto" -- "$cur") )
       return ;;
     --event)
-      COMPREPLY=( $(compgen -W "ask session_start session_end gc_run anomaly budget_warning budget_blocked" -- "$cur") )
+      COMPREPLY=( $(compgen -W "ask session_start session_end gc_run anomaly budget_warning budget_blocked usage mcp_call" -- "$cur") )
       return ;;
     --provider)
       # --provider values come from .relay/config.json (user-defined); no static completions available
@@ -87,6 +87,11 @@ _relay() {
         COMPREPLY=( $(compgen -W "--input-cost-per-million --cached-input-cost-per-million --cache-creation-cost-per-million --output-cost-per-million --session --json" -- "$cur") )
       fi
       return ;;
+    dashboard)
+      if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "--port --input-cost-per-million" -- "$cur") )
+      fi
+      return ;;
     completion)
       if [[ $COMP_CWORD -eq 2 ]]; then
         COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
@@ -124,6 +129,7 @@ _relay() {
     'audit:Inspect the structured audit log'
     'usage:Record and inspect provider token usage'
     'savings:Report measured and projected cache savings'
+    'dashboard:Serve a live read-only status page'
     'completion:Print shell completion script'
   )
 
@@ -207,7 +213,7 @@ _relay() {
         audit)
           _arguments \\
             '--tail[Show last N entries]:number:' \\
-            '--event[Filter by event type]:event:(ask session_start session_end gc_run anomaly budget_warning budget_blocked)' \\
+            '--event[Filter by event type]:event:(ask session_start session_end gc_run anomaly budget_warning budget_blocked usage mcp_call)' \\
             '--session[Filter by session ID]:session id:' \\
             '--json[Output raw NDJSON]' ;;
         usage)
@@ -235,6 +241,10 @@ _relay() {
             '--output-cost-per-million[Output token cost per million]:number:' \\
             '--session[Limit report to one session]:session id:' \\
             '--json[Emit JSON]' ;;
+        dashboard)
+          _arguments \\
+            '--port[Port to listen on]:number:' \\
+            '--input-cost-per-million[Full-price input token cost per million]:number:' ;;
         completion)
           _arguments '1:shell:(bash zsh fish)' ;;
       esac ;;
@@ -250,20 +260,21 @@ export const FISH_COMPLETION = `
 complete -c relay -f
 
 # Top-level commands
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "init" -d "Initialize Relay in the current repository"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "session" -d "Manage Relay sessions"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "ask" -d "Build a cache-optimized prompt payload"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "diff" -d "Show git diff since current session base SHA"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "doctor" -d "Check workspace readiness"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "mcp" -d "Run Relay as a read-only MCP context server"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "cache" -d "Inspect deterministic prompt-cache metadata"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "tokens" -d "Estimate and inspect local token usage"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "gc" -d "Manage token garbage collection"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "context" -d "Inspect context construction state"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "audit" -d "Inspect the structured audit log"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "usage" -d "Record and inspect provider token usage"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "savings" -d "Report measured and projected cache savings"
-complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings completion" -a "completion" -d "Print shell completion script"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "init" -d "Initialize Relay in the current repository"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "session" -d "Manage Relay sessions"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "ask" -d "Build a cache-optimized prompt payload"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "diff" -d "Show git diff since current session base SHA"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "doctor" -d "Check workspace readiness"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "mcp" -d "Run Relay as a read-only MCP context server"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "cache" -d "Inspect deterministic prompt-cache metadata"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "tokens" -d "Estimate and inspect local token usage"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "gc" -d "Manage token garbage collection"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "context" -d "Inspect context construction state"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "audit" -d "Inspect the structured audit log"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "usage" -d "Record and inspect provider token usage"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "savings" -d "Report measured and projected cache savings"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "dashboard" -d "Serve a live read-only status page"
+complete -c relay -n "not __fish_seen_subcommand_from init session ask diff doctor mcp cache tokens gc context audit usage savings dashboard completion" -a "completion" -d "Print shell completion script"
 
 # session subcommands
 complete -c relay -n "__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from start status end" -a "start" -d "Start a git-anchored Relay session"
@@ -314,7 +325,7 @@ complete -c relay -n "__fish_seen_subcommand_from context; and not __fish_seen_s
 
 # audit options
 complete -c relay -n "__fish_seen_subcommand_from audit" -l tail -d "Show last N entries" -r
-complete -c relay -n "__fish_seen_subcommand_from audit" -l event -d "Filter by event type" -r -a "ask session_start session_end gc_run anomaly budget_warning budget_blocked"
+complete -c relay -n "__fish_seen_subcommand_from audit" -l event -d "Filter by event type" -r -a "ask session_start session_end gc_run anomaly budget_warning budget_blocked usage mcp_call"
 complete -c relay -n "__fish_seen_subcommand_from audit" -l session -d "Filter by session ID" -r
 complete -c relay -n "__fish_seen_subcommand_from audit" -l json -d "Output raw NDJSON"
 
@@ -325,6 +336,10 @@ complete -c relay -n "__fish_seen_subcommand_from usage record" -l cached-input 
 complete -c relay -n "__fish_seen_subcommand_from usage record" -l cache-creation -d "Cache-creation tokens" -r
 complete -c relay -n "__fish_seen_subcommand_from usage record" -l output -d "Output tokens" -r
 complete -c relay -n "__fish_seen_subcommand_from usage record" -l session -d "Session id to attribute usage to" -r
+
+# dashboard options
+complete -c relay -n "__fish_seen_subcommand_from dashboard" -l port -d "Port to listen on" -r
+complete -c relay -n "__fish_seen_subcommand_from dashboard" -l input-cost-per-million -d "Full-price input token cost per million" -r
 
 # savings options
 complete -c relay -n "__fish_seen_subcommand_from savings" -l input-cost-per-million -d "Full-price input token cost per million" -r

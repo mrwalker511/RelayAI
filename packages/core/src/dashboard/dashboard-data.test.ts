@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { appendAuditEvent } from "../audit/audit-log.js";
+import { readRelayWorkspace } from "../workspace-context.js";
+import { createDashboardSource } from "./dashboard-data.js";
+
+function workspace(): { cwd: string; log: string } {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-dashboard-"));
+  spawnSync("git", ["init"], { cwd });
+  mkdirSync(join(cwd, ".relay", "memory"), { recursive: true });
+  return { cwd, log: join(cwd, ".relay", "audit.log") };
+}
+
+const line = (fields: Record<string, unknown>): string =>
+  JSON.stringify({ ts: "2026-12-01T10:00:00.000Z", v: 1, session_id: "s1", ...fields }) + "\n";
+
+test("dashboard shows no numbers, not zeros, for an empty log", () => {
+  const { cwd } = workspace();
+  const data = createDashboardSource({ cwd, inputCostPerMillion: 3 })();
+  assert.equal(data.cache.measured, null);
+  assert.equal(data.cache.stable_part, null);
+  assert.equal(data.speed, null);
+  assert.equal(data.savings, null);
+  assert.deepEqual(data.activity, []);
+  assert.ok(data.context && data.context.total > 0);
+});
+
+test("dashboard does not create .relay and says how to set it up", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-dashboard-bare-"));
+  const data = createDashboardSource({ cwd })();
+  assert.equal(data.status.level, "warning");
+  assert.match(data.status.reason, /relay init/);
+  assert.equal(data.context, null);
+  assert.equal(spawnSync("test", ["-e", join(cwd, ".relay")]).status, 1);
+});
+
+test("dashboard skips damaged lines and lines that are not events", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, `not json\nnull\n42\n[]\n{"event":"ask"}\n{"truncated":\n${line({ event: "session_start" })}`);
+  const data = createDashboardSource({ cwd })();
+  assert.deepEqual(data.activity.map((a) => a.type), ["session_start"]);
+});
+
+test("dashboard reads old entries that lack the newer fields", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({ event: "ask", provider: "claude", budget_tokens: 1200 }) + line({ event: "gc_run" }));
+  const data = createDashboardSource({ cwd })();
+  assert.equal(data.speed, null);
+  assert.equal(data.cache.stable_part, null);
+  assert.equal(data.savings, null);
+  assert.equal(data.activity[1].result, "claude · estimated: 1,200 tokens");
+});
+
+test("dashboard keeps measured figures empty for calls without usage", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({ event: "ask", provider: "llama.cpp", provider_exit_code: 0, duration_ms: 2500, prefix_stable: false }));
+  const data = createDashboardSource({ cwd })();
+  assert.equal(data.cache.measured, null);
+  assert.equal(data.savings, null);
+  assert.equal(data.cache.stable_part, "first_call");
+  assert.deepEqual(data.speed?.recent.map((c) => c.ms), [2500]);
+});
+
+test("dashboard reports measured reuse, stability and a failed call", () => {
+  const { cwd, log } = workspace();
+  const usage = { usage_source: "provider", usage_output_tokens: 10, prefix_stable: true, duration_ms: 1500 };
+  writeFileSync(log,
+    line({ event: "ask", provider: "llama.cpp", usage_input_tokens: 1000, usage_cached_input_tokens: 0, ...usage })
+    + line({ event: "ask", provider: "llama.cpp", usage_input_tokens: 100, usage_cached_input_tokens: 900, ...usage })
+    + line({ event: "ask", provider: "llama.cpp", provider_exit_code: 1 }));
+  const data = createDashboardSource({ cwd, inputCostPerMillion: 10 })();
+  assert.equal(data.cache.measured?.last_call_share, 0.9);
+  assert.equal(data.cache.measured?.overall_share, 0.45);
+  assert.equal(data.savings?.reused_tokens, 900);
+  assert.equal(data.savings?.cost?.price_per_million, 10);
+  assert.equal(data.status.level, "problem");
+  assert.equal(data.status.reason, "The last call to llama.cpp failed with exit code 1.");
+});
+
+test("dashboard follows the log through rotation", () => {
+  const { cwd, log } = workspace();
+  const read = createDashboardSource({ cwd });
+  for (let i = 0; i < 5; i++) appendAuditEvent(log, { event: "ask", session_id: "s1", budget_tokens: i }, 5);
+  assert.equal(read().activity.length, 5);
+  appendAuditEvent(log, { event: "session_end", session_id: "s1" }, 5);
+  const data = read();
+  assert.equal(data.activity.length, 5);
+  assert.equal(data.activity[0].type, "session_end");
+});
+
+test("dashboard rereads the git context at most every 10 seconds", () => {
+  const { cwd, log } = workspace();
+  let time = 0;
+  let reads = 0;
+  const read = createDashboardSource({ cwd, now: () => time, readWorkspace: (o) => { reads++; return readRelayWorkspace(o); } });
+  read();
+  appendFileSync(log, line({ event: "session_start" }));
+  time = 9_999;
+  assert.equal(read().activity.length, 1);
+  assert.equal(reads, 1);
+  time = 10_000;
+  read();
+  assert.equal(reads, 2);
+});
+
+test("dashboard data never includes prompts, diffs, files or memory", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(join(cwd, "app.ts"), "const SECRET_FILE_TEXT = 1;\n");
+  writeFileSync(join(cwd, ".relay", "memory", "semantic-state.json"), "SECRET_STATE_TEXT {");
+  writeFileSync(log, line({ event: "ask", prompt: "SECRET_PROMPT_TEXT", diff: "SECRET_DIFF_TEXT" }));
+  const data = createDashboardSource({ cwd })();
+  assert.doesNotMatch(JSON.stringify(data), /SECRET_/);
+});

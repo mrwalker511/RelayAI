@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- `docs/MCP.md`: corrected the Claude Code setup, which pointed to a settings file Claude Code does not read
 - CI: restored the `tsx` specifier in `pnpm-lock.yaml` after the zod 4.6.7 merge reset it, so `pnpm install --frozen-lockfile` passes again
 - Token counting no longer crashes on text such as `<|endoftext|>` or stalls on very long unbroken lines
 - Session diffs now include new files that have not been added to git; previously they were silently missing from `relay ask`, `relay diff`, and the MCP tools. Likely secrets, binaries, and oversized files are named without their content

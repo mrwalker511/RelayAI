@@ -315,26 +315,21 @@ relay session start   # anchor context to the current git SHA
 <hr>
 <h2>Host Configuration</h2>
 <h3>Claude Code</h3>
-<p>Add Relay to your Claude Code MCP settings at <code>~/.claude/mcp_settings.json</code> (create the file if it does not exist):</p>
-<pre><code class="language-json">{
-  &quot;mcpServers&quot;: {
-    &quot;relay&quot;: {
-      &quot;command&quot;: &quot;relay&quot;,
-      &quot;args&quot;: [&quot;mcp&quot;]
-    }
-  }
-}
+<p>Run this once from the root of the project you want Relay to manage:</p>
+<pre><code class="language-bash">claude mcp add relay -- relay mcp
 </code></pre>
-<p>If <code>relay</code> is not on your PATH (for example, when running from a local development clone), use the full path to the compiled CLI:</p>
-<pre><code class="language-json">{
-  &quot;mcpServers&quot;: {
-    &quot;relay&quot;: {
-      &quot;command&quot;: &quot;node&quot;,
-      &quot;args&quot;: [&quot;/absolute/path/to/RelayAI/packages/cli/dist/index.js&quot;, &quot;mcp&quot;]
-    }
-  }
-}
+<p>This registers Relay for you, in that project only. If <code>relay</code> is not on your PATH (for example, when running from a local development clone), use the full path to the compiled CLI:</p>
+<pre><code class="language-bash">claude mcp add relay -- node /absolute/path/to/RelayAI/packages/cli/dist/index.js mcp
 </code></pre>
+<p>Check the connection:</p>
+<pre><code class="language-bash">claude mcp list
+</code></pre>
+<p>Relay should be listed as connected. Inside a Claude Code session, <code>/mcp</code> shows the same status.</p>
+<p>Start Claude Code from the project root. The server looks for <code>.relay/</code> in the folder Claude Code was launched from, so a session started in a subfolder will not find it.</p>
+<p><strong>Share with your team.</strong> To store the setup in the repository, run this instead:</p>
+<pre><code class="language-bash">claude mcp add --scope project relay -- relay mcp
+</code></pre>
+<p>This writes a <code>.mcp.json</code> file in the project root that you can commit. Claude Code asks each person to approve the server the first time they use it, and everyone needs <code>relay</code> on their PATH.</p>
 <h3>Cursor</h3>
 <p>Add Relay to <code>.cursor/mcp.json</code> in your project root (or Cursor&#39;s global MCP config):</p>
 <pre><code class="language-json">{
@@ -396,7 +391,7 @@ args    = [&quot;/absolute/path/to/RelayAI/packages/cli/dist/index.js&quot;,
   }
 }
 </code></pre>
-<p>If the host always spawns from the project root (like Claude Code), <code>--cwd</code> is optional.</p>
+<p>If the host always spawns from the project root, <code>--cwd</code> is optional. Claude Code does this when you launch it from the project root.</p>
 <hr>
 <h2>Tool Reference</h2>
 <p>Once connected, the host can call six read-only tools. All tools set <code>readOnlyHint: true</code> and <code>destructiveHint: false</code> in their MCP annotations.</p>

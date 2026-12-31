@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- Dependabot: minor and patch updates now arrive as one weekly pull request; major updates stay separate
 - README: rewritten with a shorter structure, a step-by-step quickstart, clearer benchmark context, and a known limitations section
 - `pnpm run bench` now fails on an uninitialized workspace, an invalid config, or an empty corpus instead of printing numbers; counts every tracked source file (previously capped at 500 paths); and reports the commit and context mode. CI runs it as a smoke test.
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.

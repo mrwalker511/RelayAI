@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import type { PrefixPartHashes } from "../context/prefix-parts.js";
 
 export interface SessionSnapshot {
   session_id: string;
@@ -6,6 +7,7 @@ export interface SessionSnapshot {
   prefix_hash?: string;
   static_block_hash?: string;
   state_layer_hash?: string;
+  prefix_parts?: PrefixPartHashes;
   tracked_paths: string[];
   created_at: string;
 }
@@ -33,6 +35,7 @@ export interface SessionPrefixHashes {
   prefixHash?: string;
   staticBlockHash?: string;
   stateLayerHash?: string;
+  parts?: PrefixPartHashes;
 }
 
 export function createSessionSnapshot(
@@ -47,6 +50,7 @@ export function createSessionSnapshot(
     prefix_hash: hashes.prefixHash,
     static_block_hash: hashes.staticBlockHash,
     state_layer_hash: hashes.stateLayerHash,
+    prefix_parts: hashes.parts,
     tracked_paths: trackedPaths,
     created_at: new Date().toISOString()
   };

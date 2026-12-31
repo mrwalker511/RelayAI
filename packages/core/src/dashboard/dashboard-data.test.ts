@@ -33,7 +33,7 @@ test("dashboard does not create .relay and says how to set it up", () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-dashboard-bare-"));
   const data = createDashboardSource({ cwd })();
   assert.equal(data.status.level, "warning");
-  assert.match(data.status.reason, /relay init/);
+  assert.equal(data.status.command, "relay init");
   assert.equal(data.context, null);
   assert.equal(spawnSync("test", ["-e", join(cwd, ".relay")]).status, 1);
 });
@@ -52,7 +52,9 @@ test("dashboard reads old entries that lack the newer fields", () => {
   assert.equal(data.speed, null);
   assert.equal(data.cache.stable_part, null);
   assert.equal(data.savings, null);
-  assert.equal(data.activity[1].result, "claude · estimated: 1,200 tokens");
+  assert.equal(data.activity[1].result, "claude");
+  assert.deepEqual(data.activity[1].input, { tokens: 1200, measured: false });
+  assert.equal(data.activity[1].reused_share, null);
 });
 
 test("dashboard keeps measured figures empty for calls without usage", () => {
@@ -151,12 +153,57 @@ test("dashboard details leave out what an entry does not record", () => {
   assert.equal(detail(call.details, "Call").Outcome, "Failed");
 });
 
-test("dashboard reports each health check and the recent trends", () => {
+test("dashboard reports each health check and the recent trend", () => {
   const { cwd, log } = workspace();
   writeFileSync(log, line({ event: "ask", budget_tokens: 10 })
     + line({ event: "ask", budget_tokens: 20, usage_source: "provider", usage_input_tokens: 5, usage_cached_input_tokens: 15 }));
   const data = createDashboardSource({ cwd })();
   assert.deepEqual(data.checks.map((c) => c.id), ["config", "token_budget", "git_delta", "session", "prefix", "semantic_state"]);
-  assert.deepEqual(data.context?.recent.map((r) => r.tokens), [10, 20]);
   assert.deepEqual(data.cache.measured?.recent.map((r) => r.share), [0.75]);
+});
+
+test("dashboard explains why a call failed and what to try", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({ event: "ask", provider: "llama.cpp", provider_exit_code: 1, provider_failure: "unreachable" }));
+  const data = createDashboardSource({ cwd })();
+  assert.equal(data.status.level, "problem");
+  assert.match(data.status.reason, /llama-server could not be reached/);
+  assert.match(data.status.advice ?? "", /LLAMA_API_URL/);
+  assert.match(detail(data.activity[0].details, "What went wrong")["Try this"], /LLAMA_API_URL/);
+});
+
+test("dashboard ignores a failure reason it does not know", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({ event: "ask", provider: "x", provider_exit_code: 3, provider_failure: "SECRET_TEXT" }));
+  const data = createDashboardSource({ cwd })();
+  assert.doesNotMatch(JSON.stringify(data), /SECRET/);
+  assert.equal(data.activity[0].result, "x failed with exit code 3");
+});
+
+test("dashboard compares a call with the one before it in the same session and names what changed", () => {
+  const { cwd, log } = workspace();
+  const parts = { project_rules: "a", domain_context: "b", semantic_state: "c", file_index: "d" };
+  const call = { event: "ask", usage_source: "provider", prefix_stable: true };
+  writeFileSync(log,
+    line({ ...call, duration_ms: 1000, usage_input_tokens: 100, dynamic_input_tokens: 50, prefix_parts: parts })
+    + line({ ...call, session_id: "other", duration_ms: 9000, usage_input_tokens: 1, prefix_parts: {} })
+    + line({ ...call, duration_ms: 3100, usage_input_tokens: 1000, dynamic_input_tokens: 50, prefix_stable: false, prefix_parts: { ...parts, domain_context: "x" } }));
+  const data = createDashboardSource({ cwd })();
+  assert.deepEqual(detail(data.activity[0].details, "Compared with the last successful call"), {
+    Time: "2.1 s slower", "Newly read tokens": "900 more", "Prompt, diff and output": "The same", "Stable part": "Changed: trunk.md"
+  });
+  assert.equal(data.activity[2].details.some((g) => g.title.startsWith("Compared")), false);
+  assert.equal(data.cache.stable_part, "changed");
+  assert.equal(data.cache.changed_parts, "trunk.md");
+});
+
+test("dashboard does not compare a call with one that failed", () => {
+  const { cwd, log } = workspace();
+  const call = { event: "ask", provider: "p" };
+  writeFileSync(log,
+    line({ ...call, provider_exit_code: 0, duration_ms: 2000 })
+    + line({ ...call, provider_exit_code: 1, duration_ms: 10 })
+    + line({ ...call, provider_exit_code: 0, duration_ms: 3000 }));
+  const { activity } = createDashboardSource({ cwd })();
+  assert.equal(detail(activity[0].details, "Compared with the last successful call").Time, "1.0 s slower");
 });

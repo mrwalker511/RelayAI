@@ -6,6 +6,8 @@ import {
   isUsageEvent,
   measuredCacheHitRate
 } from "../audit/savings.js";
+import { changedPrefixParts, namePrefixParts } from "../context/prefix-parts.js";
+import { isProviderFailure, PROVIDER_FAILURES } from "../providers/failures.js";
 
 export interface EventDetailGroup {
   title: string;
@@ -37,48 +39,79 @@ const BUDGET_STATUS: Record<string, string> = {
   blocked: "Over the hard limit"
 };
 
-/** One-line result for the activity list. */
-export function describeEvent(e: AuditEvent): { result: string; failed: boolean } {
-  const parts: string[] = [];
+/** Why a call failed and what to do, when Relay recorded a reason. */
+export function failureOf(e: AuditEvent): { summary: string; advice: string } | undefined {
+  return askFailed(e) && isProviderFailure(e.provider_failure) ? PROVIDER_FAILURES[e.provider_failure] : undefined;
+}
+
+export interface EventSummary {
+  result: string;
+  failed: boolean;
+  duration_ms: number | null;
+  /** Reported by the provider when `measured`, otherwise Relay's estimate. */
+  input: { tokens: number; measured: boolean } | null;
+  reused_share: number | null;
+}
+
+/** The columns of the activity list. */
+export function describeEvent(e: AuditEvent): EventSummary {
+  let result = "";
   let failed = false;
-  const ms = finite(e.duration_ms);
   switch (e.event) {
-    case "ask": {
+    case "ask":
       failed = askFailed(e);
-      parts.push(text(e.provider) || "printed payload");
-      if (e.route === "dry-run") parts.push("dry run");
-      if (failed) parts.push(`failed (exit ${finite(e.provider_exit_code)})`);
-      if (ms !== undefined) parts.push(seconds(ms));
-      if (isUsageEvent(e)) {
-        parts.push(`measured: ${count(promptTokens(e))} in, ${count(finite(e.usage_cached_input_tokens) ?? 0)} reused`);
-      } else if (finite(e.budget_tokens) !== undefined) {
-        parts.push(`estimated: ${count(finite(e.budget_tokens)!)} tokens`);
-      }
+      result = failed
+        ? failureOf(e)?.summary ?? `${text(e.provider) || "The provider"} failed with exit code ${finite(e.provider_exit_code)}`
+        : e.route === "dry-run" ? `Dry run for ${text(e.provider) || "a provider"}` : text(e.provider) || "Printed, not sent";
       break;
-    }
     case "mcp_call":
       failed = e.ok === false;
-      parts.push(text(e.tool), failed ? "failed" : "ok");
-      if (ms !== undefined) parts.push(seconds(ms));
+      result = text(e.tool) + (failed ? " failed" : "");
       break;
-    case "usage":
-      if (isUsageEvent(e)) {
-        parts.push(`measured, entered by hand: ${count(promptTokens(e))} in, ${count(finite(e.usage_cached_input_tokens) ?? 0)} reused`);
-      }
-      break;
+    case "usage": result = "Entered by hand"; break;
     case "gc_run": {
       const before = finite(e.original_approx_tokens);
       const after = finite(e.compacted_approx_tokens);
-      if (before !== undefined && after !== undefined) parts.push(`estimated: ${count(before)} to ${count(after)} tokens`);
+      if (before !== undefined && after !== undefined) result = `About ${count(before)} tokens reduced to ${count(after)}`;
       break;
     }
-    case "session_start": parts.push("session started"); break;
-    case "session_end": parts.push("session ended"); break;
-    case "anomaly": parts.push("unusually many calls in one minute"); break;
-    case "budget_warning": parts.push("over the warning limit"); break;
-    case "budget_blocked": failed = true; parts.push("blocked: over the hard limit"); break;
+    case "session_start": result = "Session started"; break;
+    case "session_end": result = "Session ended"; break;
+    case "anomaly": result = "Unusually many calls in one minute"; break;
+    case "budget_warning": result = "Over the warning limit"; break;
+    case "budget_blocked": failed = true; result = "Not sent: over the hard limit"; break;
   }
-  return { result: parts.filter(Boolean).join(" · "), failed };
+  const estimated = finite(e.budget_tokens);
+  return {
+    result,
+    failed,
+    duration_ms: finite(e.duration_ms) ?? null,
+    input: isUsageEvent(e)
+      ? { tokens: promptTokens(e), measured: true }
+      : estimated === undefined ? null : { tokens: estimated, measured: false },
+    reused_share: isUsageEvent(e) && promptTokens(e) > 0 ? (finite(e.usage_cached_input_tokens) ?? 0) / promptTokens(e) : null
+  };
+}
+
+const difference = (now: number, before: number, more: string, less: string, show: (n: number) => string): string =>
+  now === before ? "The same" : `${show(Math.abs(now - before))} ${now > before ? more : less}`;
+
+/** How a call differs from the last one that worked in the same session. */
+function comparison(e: AuditEvent, before: AuditEvent): Array<[string, string | undefined]> {
+  const both = (field: string): [number, number] | undefined => {
+    const [now, then] = [finite(e[field]), finite(before[field])];
+    return now === undefined || then === undefined ? undefined : [now, then];
+  };
+  const time = both("duration_ms");
+  const fresh = isUsageEvent(e) && isUsageEvent(before) ? both("usage_input_tokens") : undefined;
+  const dynamic = both("dynamic_input_tokens");
+  const parts = changedPrefixParts(before.prefix_parts, e.prefix_parts);
+  return [
+    ["Time", askFailed(e) ? undefined : time && difference(...time, "slower", "faster", seconds)],
+    ["Newly read tokens", fresh && difference(...fresh, "more", "fewer", count)],
+    ["Prompt, diff and output", dynamic && difference(...dynamic, "more tokens (estimated)", "fewer tokens (estimated)", count)],
+    ["Stable part", parts ? (parts.length > 0 ? `Changed: ${namePrefixParts(parts)}` : "Unchanged") : undefined]
+  ];
 }
 
 /**
@@ -86,7 +119,7 @@ export function describeEvent(e: AuditEvent): { result: string; failed: boolean 
  * one: an entry can hold values that must not reach the browser, so an unknown field
  * is never passed through. Fields the entry lacks are left out, not shown as zero.
  */
-export function eventDetails(e: AuditEvent, inputCostPerMillion?: number): EventDetailGroup[] {
+export function eventDetails(e: AuditEvent, previous?: AuditEvent, inputCostPerMillion?: number): EventDetailGroup[] {
   const groups: EventDetailGroup[] = [];
   const add = (title: string, rows: Array<[string, string | undefined]>, basis?: EventDetailGroup["basis"]): void => {
     const present = rows.flatMap(([label, value]) => (value ? [{ label, value }] : []));
@@ -99,6 +132,9 @@ export function eventDetails(e: AuditEvent, inputCostPerMillion?: number): Event
   const ms = finite(e.duration_ms);
   const exitCode = finite(e.provider_exit_code);
 
+  const failure = failureOf(e);
+  add("What went wrong", failure ? [["Reason", failure.summary], ["Try this", failure.advice]] : []);
+
   add("Call", [
     ["Tool", text(e.tool)],
     ["Provider", text(e.provider)],
@@ -110,6 +146,8 @@ export function eventDetails(e: AuditEvent, inputCostPerMillion?: number): Event
     ["Duration", ms === undefined ? undefined : seconds(ms)],
     ["Your prompt", finite(e.prompt_chars) === undefined ? undefined : `${tokens(e.prompt_chars)} characters, text not logged`]
   ]);
+
+  add("Compared with the last successful call", previous ? comparison(e, previous) : []);
 
   if (isUsageEvent(e)) {
     const usage = computeMeasuredSavings([e], {
@@ -153,7 +191,7 @@ export function eventDetails(e: AuditEvent, inputCostPerMillion?: number): Event
   ]);
 
   add("Stable part", [
-    ["Same as the call before", typeof e.prefix_stable === "boolean" ? (e.prefix_stable ? "Yes" : "No, or first call") : undefined],
+    ["Same as the call before", typeof e.prefix_stable === "boolean" ? (e.prefix_stable ? "Yes" : previous ? "No" : "No, or first call") : undefined],
     ["Prefix hash", text(e.prefix_hash, 64)],
     ["Static block hash", text(e.static_block_hash, 64)],
     ["State layer hash", text(e.state_layer_hash, 64)]

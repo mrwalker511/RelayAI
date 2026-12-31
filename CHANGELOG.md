@@ -13,12 +13,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
 ### Added
-- `relay dashboard`: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it
+- `relay dashboard`: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it, how it compares with the last successful call, and a **Copy for Claude** button
+- Failed provider calls are logged with a fixed reason code, including calls that never started or timed out, which were previously missing from the audit log
+- Prefix drift warnings name the part that changed, such as `trunk.md`, and health findings include a suggested fix
 - `relay ask` records `duration_ms` for provider calls, and the MCP server records each tool call as an `mcp_call` audit event. The server now writes to `.relay/audit.log`; set `audit.enabled` to `false` to stop this
 - Built-in `llama.cpp` provider: sends prompts to a running `llama-server`, streams the answer, and supports `--measure` and `relay gc run`
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- Long-running processes no longer keep every text they have counted tokens for in memory
+- Going over the confirmation limit is no longer reported as going over the warning limit
 - Hierarchical context no longer loads the git notes for every diff. The `diff --git` header itself counted as a match; now only file paths and content do
 - Closing the output early, as in `relay ask ... | head`, no longer records the call as a provider failure
 - `relay ask --measure` with `llama.cpp` prints the plain answer as it streams instead of raw JSON

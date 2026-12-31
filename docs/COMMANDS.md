@@ -49,7 +49,7 @@ Without a provider, Relay prints the assembled payload between `---BEGIN RELAY P
 | `--include-timestamp` | Include ISO timestamp in the `DYNAMIC_INPUT` zone. |
 | `--measure` | Capture the provider's reported token usage into the audit ledger for **measured** savings. Tees provider stdout (you still see it) and parses usage; the `claude` builtin auto-adds `--output-format json` and the `codex` builtin auto-adds `--json`, so those two print JSON. The `llama.cpp` builtin still prints the plain answer. Codex reports `input_tokens` inclusive of cached, which Relay normalizes to uncached input. Providers that don't emit parseable usage (e.g. Copilot): record it with `relay usage record`. |
 
-Every `relay ask` also writes per-call ledger fields to the audit log: `prefix_hash`, per-zone token counts, the `tokenizer` used, and `prefix_stable` (whether the cacheable prefix matched the previous call). Calls that reach a provider also record `duration_ms`. These power `relay savings` and `relay dashboard`.
+Every `relay ask` also writes per-call ledger fields to the audit log: `prefix_hash`, per-zone token counts, the `tokenizer` used, and `prefix_stable` (whether the cacheable prefix matched the previous call). `prefix_parts` holds a short hash of each piece of the prefix, so a change can be traced to the file that caused it. Provider calls also record `duration_ms`, and failed ones record `provider_failure`, a fixed code such as `unreachable`, `timed_out`, or `command_not_found`. The provider's own error text is never logged. These fields power `relay savings` and `relay dashboard`.
 
 ---
 
@@ -86,9 +86,11 @@ relay dashboard --port 4800 --input-cost-per-million 3
 | `--port <n>` | Port to listen on (default 4777). |
 | `--input-cost-per-million <n>` | Also show estimated dollar savings at this input price. Cached tokens are priced at 10% of it, as in `relay savings`. |
 
-The page shows status, six health checks, the size of each context zone against your token limits, trends for cache reuse, speed and prompt size, tokens reused, and the last 50 log entries. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.
+The top line says whether anything needs attention and how to fix it. Below it are call speed, cache reuse, the size of each context zone against your token limits, and the last 50 log entries. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.
 
-- Select a line in **Activity** to see everything recorded about it, grouped into sections. Select a health check on the left to read its result. Press `Esc` or the close button to go back.
+- Select a line in the list to see everything recorded about it, including why it failed and how it compares with the last successful call in the same session. Select the checks button at the top right to read all six health checks. Press `Esc` or the close button to go back.
+- **Copy for Claude** copies the problem or the open details as plain text, ready to paste into a coding agent. It holds only what the page shows.
+- When the stable part of the prompt changes, the page names what changed, such as `trunk.md`. Sessions started with an older Relay version cannot be compared this way until you run `relay session start` again.
 - Details list only fields Relay records, such as tokens, duration, limits, and hashes. Prompt text and answers are never logged, so they cannot be shown.
 - Cache and savings figures are **measured** and need `relay ask --measure` or `relay usage record`. Context sizes are **estimated** by Relay's tokenizer, without a prompt.
 - Call durations are recorded for `relay ask --provider` calls.

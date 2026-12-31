@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RelayConfig } from "../config/relay-config.js";
+import { adapterFailure, ProviderError } from "./failures.js";
 import type { ProviderAdapter, ProviderResult, SendPromptOptions } from "./provider.js";
 
 const LLAMA_ADAPTER = fileURLToPath(new URL("./llama-adapter.js", import.meta.url));
@@ -110,7 +111,7 @@ export class ShellProvider implements ProviderAdapter {
         if (settled) return;
         settled = true;
         child.kill("SIGTERM");
-        reject(new Error(`Provider '${this.command}' timed out after ${this.timeoutMs / 1000}s.`));
+        reject(new ProviderError(`Provider '${this.command}' timed out after ${this.timeoutMs / 1000}s.`, "timed_out"));
       }, this.timeoutMs);
       const finish = (fn: () => void) => {
         if (settled) return;
@@ -134,17 +135,20 @@ export class ShellProvider implements ProviderAdapter {
         // SIGPIPE means the reader left early (e.g. `| head`), which is not a failure.
         if (signal === "SIGPIPE") code = 0;
         if (code === null) {
-          finish(() => reject(new Error(`Provider '${this.command}' was terminated by a signal before it could exit.`)));
+          finish(() => reject(new ProviderError(`Provider '${this.command}' was terminated by a signal before it could exit.`, "stopped")));
         } else {
+          const failure = this.args[0] === LLAMA_ADAPTER ? adapterFailure(code) : undefined;
+          const exitCode = failure ? 1 : code; // The adapter's own codes stay internal.
           finish(() => resolve({
-            exitCode: code,
+            exitCode,
+            ...(failure ? { failure } : {}),
             capturedOutput: opts.capture ? Buffer.concat(chunks).toString("utf8") : undefined
           }));
         }
       });
       child.on("error", (err: NodeJS.ErrnoException) => {
         if (err.code === "ENOENT")
-          finish(() => reject(new Error(`'${this.command}' not found in PATH.`)));
+          finish(() => reject(new ProviderError(`'${this.command}' not found in PATH.`, "command_not_found")));
         else finish(() => reject(err));
       });
     });

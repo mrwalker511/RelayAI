@@ -96,6 +96,7 @@ The first two zones form the part a provider can cache. They change only when yo
 | `relay ask "<prompt>" --provider <name>` | Send the prompt to a provider |
 | `relay ask "<prompt>" --provider <name> --measure` | Send it and record the provider's reported token usage |
 | `relay diff` | Show changes since the session started |
+| `relay dashboard` | Watch status, cache reuse, speed, and activity on a local web page |
 | `relay tokens inspect` | Show token counts for each zone |
 | `relay cache inspect` | Check whether the cacheable part is stable |
 | `relay savings --input-cost-per-million <price>` | Report measured and projected savings |
@@ -106,13 +107,13 @@ The `gc` commands send your session history to the configured model, so set a de
 
 ## Use Relay with a coding agent
 
-Relay includes a read-only server for MCP (Model Context Protocol), a standard way for agents to call outside tools. Your agent starts it with:
+Relay includes a server with read-only tools for MCP (Model Context Protocol), a standard way for agents to call outside tools. Your agent starts it with:
 
 ```bash
 relay mcp
 ```
 
-It gives the agent tools for the project context, git changes, session memory, and token budget. See the [MCP guide](docs/MCP.md) for setup and the full tool list.
+It gives the agent tools for the project context, git changes, session memory, and token budget. Each tool call is noted in the local activity log. See the [MCP guide](docs/MCP.md) for setup and the full tool list.
 
 ## Benchmarks
 

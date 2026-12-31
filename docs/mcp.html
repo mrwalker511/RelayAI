@@ -284,7 +284,7 @@
       <div class="content">
       <div class="md">
         <h1>Relay MCP Server</h1>
-<p>Relay can run as a local, read-only MCP server so any MCP-compatible coding agent can request deterministic, cache-optimized project context without changing how it works.</p>
+<p>Relay can run as a local MCP server with read-only tools so any MCP-compatible coding agent can request deterministic, cache-optimized project context without changing how it works.</p>
 <p>Relay remains the context layer. Claude Code, Cursor, Windsurf, or any other MCP-compatible host remains the interface. Relay contributes cache-friendly payloads, git delta awareness, semantic memory, and token safety — transparently.</p>
 <hr>
 <h2>How It Works</h2>
@@ -298,12 +298,12 @@
 ┌─────────────────────────────────────────┐
 │  relay mcp  (local stdio process)       │
 │                                         │
-│  reads .relay/ — no mutations           │
+│  reads .relay/, logs each call          │
 │  assembles three-zone payload           │
 │  returns cache_control hints            │
 └─────────────────────────────────────────┘
 </code></pre>
-<p>The MCP server is a thin read-only projection of your <code>.relay/</code> workspace state. It does not start sessions, run garbage collection, call providers, or write files. All mutating operations remain in the CLI.</p>
+<p>The MCP server is a thin read-only projection of your <code>.relay/</code> workspace state. It does not start sessions, run garbage collection, or call providers. The one thing it writes is the activity log described under <a href="#safety-guarantees">Safety Guarantees</a>. All other mutating operations remain in the CLI.</p>
 <hr>
 <h2>Prerequisites</h2>
 <p>The MCP server reads from <code>.relay/</code> — it will not function correctly without an initialized workspace and an active session. Run these commands in the repository you want Relay to manage before connecting any MCP host:</p>
@@ -614,14 +614,22 @@ content[2]  DYNAMIC_INPUT   (no cache_control)                      ← volatile
 <p>When a host passes these hints to the Anthropic API (Claude), the provider caches the stable prefix on the first call. Subsequent calls with the same STATIC_BLOCK and STATE_LAYER hit the cache rather than reprocessing the entire context. Relay&#39;s three-zone architecture is specifically designed so the stable zones change infrequently — only when you run <code>relay gc run</code> or <code>relay session start</code>.</p>
 <hr>
 <h2>Safety Guarantees</h2>
-<p>The MCP server is <strong>read-only</strong>. MCP tool calls do not:</p>
+<p>The MCP tools are <strong>read-only</strong>. MCP tool calls do not:</p>
 <ul>
 <li>Start or end sessions</li>
 <li>Run or trigger garbage collection</li>
 <li>Warm provider caches</li>
 <li>Call configured provider commands</li>
-<li>Write to any <code>.relay/</code> files</li>
+<li>Change any <code>.relay/</code> file other than <code>.relay/audit.log</code></li>
 <li>Execute shell commands beyond reading git state</li>
+</ul>
+<h3>Activity log</h3>
+<p>Each tool call appends one <code>mcp_call</code> event to <code>.relay/audit.log</code>, which <code>relay audit</code> and <code>relay dashboard</code> read. The event holds the tool name, duration, success or failure, session ID, and zone token counts when the tool computed them. It never holds prompts, answers, code, or diffs.</p>
+<ul>
+<li><code>audit.enabled: false</code> turns this off, and <code>audit.maxLines</code> limits the log size (MCP events count toward it). Nothing is logged if the config file cannot be parsed.</li>
+<li>The server does not create <code>.relay/</code>. Without it, nothing is logged.</li>
+<li>A logging failure is reported on stderr and does not affect the tool call. Nothing extra is written to stdout.</li>
+<li>Calls with invalid arguments are rejected before the tool runs and are not logged.</li>
 </ul>
 <p>All mutating workflows must be run from the CLI:</p>
 <pre><code class="language-bash">relay session start          # anchor context to current git SHA

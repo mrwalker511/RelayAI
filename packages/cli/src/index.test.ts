@@ -826,6 +826,7 @@ test("relay ask --measure parses provider usage into the audit ledger", { skip: 
   assert.equal(ev.usage_cache_creation_tokens, 5);
   assert.equal(ev.usage_output_tokens, 20);
   assert.equal(typeof ev.prefix_hash, "string");
+  assert.equal(typeof ev.duration_ms, "number");
 });
 
 test("relay ask --provider codex --measure normalizes Codex usage and feeds savings", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
@@ -1010,4 +1011,34 @@ test("relay completion exits nonzero for unknown shell", { skip: canSpawnNode ? 
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Unknown shell 'powershell'/);
+});
+
+test("relay mcp records each tool call in the audit ledger", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+  const cwd = tempGitWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+
+  await withMcpServer(cwd, async (request) => {
+    await request("tools/call", { name: "get_prompt_payload", arguments: { prompt: "SECRET_PROMPT_TEXT" } });
+  });
+
+  const log = readFileSync(join(cwd, ".relay", "audit.log"), "utf8");
+  assert.doesNotMatch(log, /SECRET_PROMPT_TEXT|export const app/);
+  const event = JSON.parse(log.trim()) as Record<string, unknown>;
+  assert.equal(event.event, "mcp_call");
+  assert.equal(event.tool, "get_prompt_payload");
+  assert.equal(event.ok, true);
+  assert.equal(typeof event.duration_ms, "number");
+  assert.equal(typeof event.static_block_tokens, "number");
+});
+
+test("relay mcp tool calls still succeed when the audit log cannot be written", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+  const cwd = tempGitWorkspace();
+  mkdirSync(join(cwd, ".relay", "audit.log"), { recursive: true });
+
+  await withMcpServer(cwd, async (request) => {
+    const response = await request("tools/call", { name: "get_token_budget", arguments: {} });
+    const result = response.result as { isError?: boolean; content: Array<{ text: string }> };
+    assert.notEqual(result.isError, true);
+    assert.match(result.content[0].text, /"budget"/);
+  });
 });

@@ -98,6 +98,14 @@ export function computeMeasuredSavings(
   };
 }
 
+/** Share of all input tokens served from cache, or null when no input tokens were recorded. */
+export function measuredCacheHitRate(
+  totals: Pick<MeasuredSavingsResult, "totalInputTokens" | "totalCachedInputTokens" | "totalCacheCreationTokens">
+): number | null {
+  const seen = totals.totalInputTokens + totals.totalCachedInputTokens + totals.totalCacheCreationTokens;
+  return seen > 0 ? totals.totalCachedInputTokens / seen : null;
+}
+
 export interface ProjectedSavingsResult {
   stabilityRate: number;
   callsWithZoneTokens: number;

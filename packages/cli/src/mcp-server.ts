@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readRelayWorkspace, summarizeContextHealth } from "@relay-cache/core";
+import { readRelayWorkspace, recordMcpCall, summarizeContextHealth } from "@relay-cache/core";
 import { z } from "zod";
 
 const _pkgDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -56,6 +56,32 @@ function publicBudget(snapshot: ReturnType<typeof readRelayWorkspace>) {
   };
 }
 
+type ReadWorkspace = (prompt?: string) => ReturnType<typeof readRelayWorkspace>;
+
+/** Wrap a tool handler so that each call, successful or not, is recorded in the audit log. */
+function audited<Args, Result>(tool: string, cwd: () => string, handler: (read: ReadWorkspace, args: Args) => Result) {
+  return async (args: Args): Promise<Result> => {
+    const dir = cwd();
+    const startedAt = performance.now();
+    let snapshot: ReturnType<typeof readRelayWorkspace> | undefined;
+    let ok = false;
+    try {
+      const result = handler((prompt) => (snapshot = readRelayWorkspace({ cwd: dir, prompt })), args);
+      ok = true;
+      return result;
+    } finally {
+      const id = snapshot?.session.session_id;
+      recordMcpCall(dir, {
+        tool,
+        ok,
+        durationMs: performance.now() - startedAt,
+        sessionId: snapshot ? (typeof id === "string" ? id : null) : undefined,
+        zoneTokens: snapshot?.zone_tokens
+      });
+    }
+  };
+}
+
 export function createRelayMcpServer(cwd?: string): McpServer {
   const resolveCwd = () => cwd ?? process.cwd();
   const server = new McpServer({
@@ -78,8 +104,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         openWorldHint: false
       }
     },
-    async ({ prompt }) => {
-      const snapshot = readRelayWorkspace({ cwd: resolveCwd(), prompt });
+    audited("get_prompt_payload", resolveCwd, (read, { prompt }: { prompt: string }) => {
+      const snapshot = read(prompt);
       const base = {
         blocked: snapshot.budget.status === "blocked",
         budget: publicBudget(snapshot),
@@ -97,7 +123,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
       return snapshot.budget.status === "blocked"
         ? jsonContent({ ...base, message: snapshot.budget.message })
         : zonedContent(snapshot);
-    }
+    })
   );
 
   server.registerTool(
@@ -113,8 +139,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         openWorldHint: false
       }
     },
-    async () => {
-      const snapshot = readRelayWorkspace({ cwd });
+    audited("get_project_context", resolveCwd, (read) => {
+      const snapshot = read();
       return jsonContent({
         cwd: snapshot.cwd,
         relay_dir: snapshot.relay_dir,
@@ -146,7 +172,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
           error: snapshot.git.error
         }
       });
-    }
+    })
   );
 
   server.registerTool(
@@ -164,8 +190,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         openWorldHint: false
       }
     },
-    async ({ max_chars: maxChars }) => {
-      const snapshot = readRelayWorkspace({ cwd });
+    audited("get_git_delta", resolveCwd, (read, { max_chars: maxChars }: { max_chars?: number }) => {
+      const snapshot = read();
       const limit = clampMaxChars(maxChars);
       const diff = snapshot.git.diff;
       return jsonContent({
@@ -177,7 +203,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         original_chars: diff.length,
         returned_chars: Math.min(diff.length, limit)
       });
-    }
+    })
   );
 
   server.registerTool(
@@ -193,8 +219,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         openWorldHint: false
       }
     },
-    async () => {
-      const snapshot = readRelayWorkspace({ cwd });
+    audited("get_semantic_state", resolveCwd, (read) => {
+      const snapshot = read();
       return jsonContent({
         semantic_state_path: snapshot.state.semantic_state_path,
         exists: snapshot.state.exists,
@@ -202,7 +228,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         error: snapshot.state.error,
         semantic_state: snapshot.state.parsed
       });
-    }
+    })
   );
 
   server.registerTool(
@@ -220,13 +246,13 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         openWorldHint: false
       }
     },
-    async ({ prompt }) => {
-      const snapshot = readRelayWorkspace({ cwd: resolveCwd(), prompt });
+    audited("get_token_budget", resolveCwd, (read, { prompt }: { prompt?: string }) => {
+      const snapshot = read(prompt);
       return jsonContent({
         zones: snapshot.zone_tokens,
         budget: publicBudget(snapshot)
       });
-    }
+    })
   );
 
   server.registerTool(
@@ -242,8 +268,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         openWorldHint: false
       }
     },
-    async () => {
-      const snapshot = readRelayWorkspace({ cwd });
+    audited("inspect_context_health", resolveCwd, (read) => {
+      const snapshot = read();
       return jsonContent({
         ...summarizeContextHealth(snapshot),
         session: publicSession(snapshot),
@@ -255,7 +281,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
           error: snapshot.git.error
         }
       });
-    }
+    })
   );
 
   return server;

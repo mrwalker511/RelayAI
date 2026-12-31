@@ -1,6 +1,6 @@
 # Relay MCP Server
 
-Relay can run as a local, read-only MCP server so any MCP-compatible coding agent can request deterministic, cache-optimized project context without changing how it works.
+Relay can run as a local MCP server with read-only tools so any MCP-compatible coding agent can request deterministic, cache-optimized project context without changing how it works.
 
 Relay remains the context layer. Claude Code, Cursor, Windsurf, or any other MCP-compatible host remains the interface. Relay contributes cache-friendly payloads, git delta awareness, semantic memory, and token safety — transparently.
 
@@ -19,13 +19,13 @@ Relay remains the context layer. Claude Code, Cursor, Windsurf, or any other MCP
 ┌─────────────────────────────────────────┐
 │  relay mcp  (local stdio process)       │
 │                                         │
-│  reads .relay/ — no mutations           │
+│  reads .relay/, logs each call          │
 │  assembles three-zone payload           │
 │  returns cache_control hints            │
 └─────────────────────────────────────────┘
 ```
 
-The MCP server is a thin read-only projection of your `.relay/` workspace state. It does not start sessions, run garbage collection, call providers, or write files. All mutating operations remain in the CLI.
+The MCP server is a thin read-only projection of your `.relay/` workspace state. It does not start sessions, run garbage collection, or call providers. The one thing it writes is the activity log described under [Safety Guarantees](#safety-guarantees). All other mutating operations remain in the CLI.
 
 ---
 
@@ -333,14 +333,23 @@ When a host passes these hints to the Anthropic API (Claude), the provider cache
 
 ## Safety Guarantees
 
-The MCP server is **read-only**. MCP tool calls do not:
+The MCP tools are **read-only**. MCP tool calls do not:
 
 - Start or end sessions
 - Run or trigger garbage collection
 - Warm provider caches
 - Call configured provider commands
-- Write to any `.relay/` files
+- Change any `.relay/` file other than `.relay/audit.log`
 - Execute shell commands beyond reading git state
+
+### Activity log
+
+Each tool call appends one `mcp_call` event to `.relay/audit.log`, which `relay audit` and `relay dashboard` read. The event holds the tool name, duration, success or failure, session ID, and zone token counts when the tool computed them. It never holds prompts, answers, code, or diffs.
+
+- `audit.enabled: false` turns this off, and `audit.maxLines` limits the log size (MCP events count toward it). Nothing is logged if the config file cannot be parsed.
+- The server does not create `.relay/`. Without it, nothing is logged.
+- A logging failure is reported on stderr and does not affect the tool call. Nothing extra is written to stdout.
+- Calls with invalid arguments are rejected before the tool runs and are not logged.
 
 All mutating workflows must be run from the CLI:
 

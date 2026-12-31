@@ -296,13 +296,17 @@
 </ul>
 <h3>Added</h3>
 <ul>
-<li><code>relay dashboard</code>: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it</li>
+<li><code>relay dashboard</code>: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it, how it compares with the last successful call, and a <strong>Copy for Claude</strong> button</li>
+<li>Failed provider calls are logged with a fixed reason code, including calls that never started or timed out, which were previously missing from the audit log</li>
+<li>Prefix drift warnings name the part that changed, such as <code>trunk.md</code>, and health findings include a suggested fix</li>
 <li><code>relay ask</code> records <code>duration_ms</code> for provider calls, and the MCP server records each tool call as an <code>mcp_call</code> audit event. The server now writes to <code>.relay/audit.log</code>; set <code>audit.enabled</code> to <code>false</code> to stop this</li>
 <li>Built-in <code>llama.cpp</code> provider: sends prompts to a running <code>llama-server</code>, streams the answer, and supports <code>--measure</code> and <code>relay gc run</code></li>
 <li>First recorded benchmark results in <code>docs/BENCHMARKS.md</code> (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via <code>pnpm run bench</code>. Headline numbers now lead the README.</li>
 </ul>
 <h3>Fixed</h3>
 <ul>
+<li>Long-running processes no longer keep every text they have counted tokens for in memory</li>
+<li>Going over the confirmation limit is no longer reported as going over the warning limit</li>
 <li>Hierarchical context no longer loads the git notes for every diff. The <code>diff --git</code> header itself counted as a match; now only file paths and content do</li>
 <li>Closing the output early, as in <code>relay ask ... | head</code>, no longer records the call as a provider failure</li>
 <li><code>relay ask --measure</code> with <code>llama.cpp</code> prints the plain answer as it streams instead of raw JSON</li>

@@ -341,7 +341,7 @@
 <td>Capture the provider&#39;s reported token usage into the audit ledger for <strong>measured</strong> savings. Tees provider stdout (you still see it) and parses usage; the <code>claude</code> builtin auto-adds <code>--output-format json</code> and the <code>codex</code> builtin auto-adds <code>--json</code>, so those two print JSON. The <code>llama.cpp</code> builtin still prints the plain answer. Codex reports <code>input_tokens</code> inclusive of cached, which Relay normalizes to uncached input. Providers that don&#39;t emit parseable usage (e.g. Copilot): record it with <code>relay usage record</code>.</td>
 </tr>
 </tbody></table>
-<p>Every <code>relay ask</code> also writes per-call ledger fields to the audit log: <code>prefix_hash</code>, per-zone token counts, the <code>tokenizer</code> used, and <code>prefix_stable</code> (whether the cacheable prefix matched the previous call). Calls that reach a provider also record <code>duration_ms</code>. These power <code>relay savings</code> and <code>relay dashboard</code>.</p>
+<p>Every <code>relay ask</code> also writes per-call ledger fields to the audit log: <code>prefix_hash</code>, per-zone token counts, the <code>tokenizer</code> used, and <code>prefix_stable</code> (whether the cacheable prefix matched the previous call). <code>prefix_parts</code> holds a short hash of each piece of the prefix, so a change can be traced to the file that caused it. Provider calls also record <code>duration_ms</code>, and failed ones record <code>provider_failure</code>, a fixed code such as <code>unreachable</code>, <code>timed_out</code>, or <code>command_not_found</code>. The provider&#39;s own error text is never logged. These fields power <code>relay savings</code> and <code>relay dashboard</code>.</p>
 <hr>
 <h2><code>relay usage record</code></h2>
 <p>Manually record measured provider token usage (for providers whose CLI doesn&#39;t emit a parseable usage envelope).</p>
@@ -376,9 +376,11 @@ relay dashboard --port 4800 --input-cost-per-million 3
 <td>Also show estimated dollar savings at this input price. Cached tokens are priced at 10% of it, as in <code>relay savings</code>.</td>
 </tr>
 </tbody></table>
-<p>The page shows status, six health checks, the size of each context zone against your token limits, trends for cache reuse, speed and prompt size, tokens reused, and the last 50 log entries. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.</p>
+<p>The top line says whether anything needs attention and how to fix it. Below it are call speed, cache reuse, the size of each context zone against your token limits, and the last 50 log entries. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.</p>
 <ul>
-<li>Select a line in <strong>Activity</strong> to see everything recorded about it, grouped into sections. Select a health check on the left to read its result. Press <code>Esc</code> or the close button to go back.</li>
+<li>Select a line in the list to see everything recorded about it, including why it failed and how it compares with the last successful call in the same session. Select the checks button at the top right to read all six health checks. Press <code>Esc</code> or the close button to go back.</li>
+<li><strong>Copy for Claude</strong> copies the problem or the open details as plain text, ready to paste into a coding agent. It holds only what the page shows.</li>
+<li>When the stable part of the prompt changes, the page names what changed, such as <code>trunk.md</code>. Sessions started with an older Relay version cannot be compared this way until you run <code>relay session start</code> again.</li>
 <li>Details list only fields Relay records, such as tokens, duration, limits, and hashes. Prompt text and answers are never logged, so they cannot be shown.</li>
 <li>Cache and savings figures are <strong>measured</strong> and need <code>relay ask --measure</code> or <code>relay usage record</code>. Context sizes are <strong>estimated</strong> by Relay&#39;s tokenizer, without a prompt.</li>
 <li>Call durations are recorded for <code>relay ask --provider</code> calls.</li>

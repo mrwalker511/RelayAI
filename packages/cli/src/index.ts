@@ -26,6 +26,8 @@ import {
   estimateZoneAwareInputCost,
   getGitDiffSince,
   readStateLayer,
+  hashPrefixParts,
+  ProviderError,
   getGitDiffSinceAsync,
   getStagedDiff,
   getStagedDiffAsync,
@@ -354,13 +356,15 @@ session.command("start").description("Start a git-anchored Relay session.").acti
   ensureRelayDir();
   const cfg = readRelayConfig();
   const trackedPaths = listTrackedFiles();
-  const staticBlock = buildStaticBlock(readContextInputs(relayDir, { cfg }).staticBlockInput);
+  const { staticBlockInput } = readContextInputs(relayDir, { cfg });
+  const staticBlock = buildStaticBlock(staticBlockInput);
   const stateLayer = readStateLayer(process.cwd(), cfg);
   const prefixHash = getPrefixHash(staticBlock, stateLayer);
   const snapshot = createSessionSnapshot(trackedPaths, {
     prefixHash,
     staticBlockHash: getPrefixHash(staticBlock, ""),
-    stateLayerHash: getPrefixHash(stateLayer, "")
+    stateLayerHash: getPrefixHash(stateLayer, ""),
+    parts: hashPrefixParts(staticBlockInput, stateLayer)
   });
   writeFileSync(join(relayDir, "session.json"), JSON.stringify(snapshot, null, 2));
   auditAppend(cfg, {
@@ -459,6 +463,7 @@ program.command("ask")
       prefix_hash: askPrefixHash,
       static_block_hash: getPrefixHash(zones.staticBlock, ""),
       state_layer_hash: getPrefixHash(zones.stateLayer, ""),
+      prefix_parts: hashPrefixParts(staticInput, zones.stateLayer),
       static_block_tokens: zoneReport.staticBlock,
       state_layer_tokens: zoneReport.stateLayer,
       dynamic_input_tokens: zoneReport.dynamicInput,
@@ -534,7 +539,27 @@ program.command("ask")
       catch (err) { process.stderr.write(`${(err as Error).message}\n`); process.exit(1); }
       if (options.measure) provider = provider.withMeasure();
       const startedAt = performance.now();
-      const result = await provider.sendPrompt(payload, { capture: options.measure });
+      const callFields = {
+        event: "ask",
+        session_id: activeSessionId,
+        route: "provider",
+        provider: providerName,
+        model: options.model ?? null,
+        budget_status: budget.status,
+        budget_tokens: budget.tokens,
+        prompt_chars: prompt.length
+      };
+      const result = await provider.sendPrompt(payload, { capture: options.measure }).catch((error: unknown) => {
+        // The provider never exited normally. Record that before the error ends the command.
+        auditAppend(cfg, {
+          ...callFields,
+          ...(error instanceof ProviderError ? { provider_failure: error.failure } : {}),
+          provider_exit_code: 1,
+          duration_ms: Math.round(performance.now() - startedAt),
+          ...ledgerFields
+        });
+        throw error;
+      });
       const durationMs = Math.round(performance.now() - startedAt);
       const exitCode = result.exitCode;
 
@@ -557,15 +582,9 @@ program.command("ask")
         providerExitCode: exitCode
       });
       auditAppend(cfg, {
-        event: "ask",
-        session_id: activeSessionId,
-        route: "provider",
-        provider: providerName,
-        model: options.model ?? null,
-        budget_status: budget.status,
-        budget_tokens: budget.tokens,
-        prompt_chars: prompt.length,
+        ...callFields,
         provider_exit_code: exitCode,
+        ...(result.failure ? { provider_failure: result.failure } : {}),
         duration_ms: durationMs,
         ...ledgerFields,
         ...(usage ? {

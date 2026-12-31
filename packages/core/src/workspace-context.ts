@@ -8,6 +8,8 @@ import { loadHierarchicalContext, renderBranchSections } from "./context/hierarc
 import { buildDynamicInput } from "./context/dynamic-input.js";
 import { buildPromptPayload } from "./context/payload-builder.js";
 import { getPrefixHash } from "./context/prefix-hash.js";
+import { changedPrefixParts, hashPrefixParts, namePrefixParts } from "./context/prefix-parts.js";
+import type { PrefixPart, PrefixPartHashes } from "./context/prefix-parts.js";
 import { buildStateLayer } from "./context/state-layer.js";
 import { buildStaticBlock } from "./context/static-block.js";
 import type { PromptZones } from "./context/zones.js";
@@ -79,6 +81,8 @@ export interface RelayWorkspaceSnapshot {
       state_layer: string | null;
     };
     changed_zones: Array<"static_block" | "state_layer">;
+    /** Which parts changed; empty when nothing did or the session predates part hashes. */
+    changed_parts: PrefixPart[];
     drift_reasons: string[];
   };
   zone_tokens: {
@@ -160,6 +164,7 @@ function readSession(sessionPath: string): RelayWorkspaceSnapshot["session"] {
 function buildPrefixReport(
   staticBlock: string,
   stateLayer: string,
+  parts: PrefixPartHashes,
   session: RelayWorkspaceSnapshot["session"]
 ): RelayWorkspaceSnapshot["prefix"] {
   const currentHash = getPrefixHash(staticBlock, stateLayer);
@@ -188,6 +193,7 @@ function buildPrefixReport(
       state_layer: session.state_layer_hash
     },
     changed_zones: changedZones,
+    changed_parts: changedPrefixParts(session.data.prefix_parts, parts) ?? [],
     drift_reasons: matchesSession === false
       ? changedZones.length > 0 ? changedZones.map((zone) => `${zone}_prefix_changed`) : ["static_or_state_prefix_changed"]
       : []
@@ -259,13 +265,14 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
     relevantContext = renderBranchSections(hc.branches) || undefined;
   }
 
+  const staticBlockInput = {
+    projectRules: readOptional(join(relayDir, "memory", "project-rules.md")) || undefined,
+    architectureNotes: readOptional(join(relayDir, "memory", "architecture-notes.md")) || undefined,
+    sourceSnapshot,
+    domainContext,
+  };
   const zones = {
-    staticBlock: buildStaticBlock({
-      projectRules: readOptional(join(relayDir, "memory", "project-rules.md")) || undefined,
-      architectureNotes: readOptional(join(relayDir, "memory", "architecture-notes.md")) || undefined,
-      sourceSnapshot,
-      domainContext,
-    }),
+    staticBlock: buildStaticBlock(staticBlockInput),
     stateLayer: buildStateLayer({ semanticStateJson, fileIndex: includedPaths.join("\n") }),
     dynamicInput: buildDynamicInput({ prompt, gitDiff: gitError ?? gitDiff, relevantContext, tokenizerOptions })
   };
@@ -295,7 +302,7 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
     },
     zones,
     payload,
-    prefix: buildPrefixReport(zones.staticBlock, zones.stateLayer, session),
+    prefix: buildPrefixReport(zones.staticBlock, zones.stateLayer, hashPrefixParts(staticBlockInput, zones.stateLayer), session),
     zone_tokens: {
       static_block: zoneTokens.staticBlock,
       state_layer: zoneTokens.stateLayer,
@@ -323,6 +330,10 @@ export interface HealthFinding {
   message: string;
   /** Safe to show in a browser: never quotes raw error text, which can contain file contents. */
   summary: string;
+  /** What to do about it. */
+  advice?: string;
+  /** A Relay command that fixes or explains it. */
+  command?: string;
 }
 
 /** Findings come back in priority order, most important first. */
@@ -331,46 +342,61 @@ export function summarizeContextHealth(snapshot: RelayWorkspaceSnapshot): {
   findings: HealthFinding[];
 } {
   const { config, session, state, prefix, budget, git } = snapshot;
-  const finding = (id: HealthFindingId, status: HealthStatus, message: string, summary = message): HealthFinding =>
-    ({ id, status, message, summary });
+  const ok = (id: HealthFindingId, message: string, summary = message): HealthFinding => ({ id, status: "ok", message, summary });
+  const issue = (
+    id: HealthFindingId,
+    status: "warning" | "error",
+    message: string,
+    summary: string,
+    fix: { advice?: string; command?: string } = {}
+  ): HealthFinding => ({ id, status, message, summary, ...fix });
   const limit = (n: number): string => n.toLocaleString("en-US");
+  const restart = { advice: "Start a new session.", command: "relay session start" };
+  const compact = { advice: "Compact the session history, or commit your work and start a new session.", command: "relay gc run" };
+  const changed = namePrefixParts(prefix.changed_parts);
 
   const findings: HealthFinding[] = [
     config.valid
-      ? finding("config", "ok", ".relay/config.json is valid or defaults are in use.")
-      : finding("config", "error", config.error ?? ".relay/config.json is invalid.",
-        ".relay/config.json is invalid, so Relay is using default settings."),
+      ? ok("config", ".relay/config.json is valid or defaults are in use.")
+      : issue("config", "error", config.error ?? ".relay/config.json is invalid.",
+        ".relay/config.json is invalid, so Relay is using default settings.",
+        { advice: "See what is wrong with the file.", command: "relay doctor" }),
     budget.status === "blocked"
-      ? finding("token_budget", "error", budget.message,
-        `The context is over the hard limit of ${limit(budget.hard_limit)} tokens, so run relay gc run.`)
-      : budget.status === "warning" || budget.status === "requires_confirmation"
-        ? finding("token_budget", "warning", budget.message,
-          `The context is over the warning limit of ${limit(budget.warning_limit)} tokens.`)
-        : finding("token_budget", "ok", budget.message),
+      ? issue("token_budget", "error", budget.message, `The context is over the hard limit of ${limit(budget.hard_limit)} tokens.`, compact)
+      : budget.status === "requires_confirmation"
+        ? issue("token_budget", "warning", budget.message,
+          `The context is over the confirmation limit of ${limit(budget.confirmation_threshold)} tokens, so relay ask will stop and ask first.`, compact)
+        : budget.status === "warning"
+          ? issue("token_budget", "warning", budget.message, `The context is over the warning limit of ${limit(budget.warning_limit)} tokens.`, compact)
+          : ok("token_budget", budget.message),
     git.error
-      ? finding("git_delta", "warning", git.error, "Relay could not read the git diff.")
+      ? issue("git_delta", "warning", git.error, "Relay could not read the git diff.", { advice: "See what is wrong.", command: "relay doctor" })
       : git.diff_tokens > 20000
-        ? finding("git_delta", "warning", `Git delta is large (${git.diff_tokens.toLocaleString()} estimated tokens).`,
-          "The git diff since the session started is very large.")
-        : finding("git_delta", "ok", git.diff_present ? "Git delta is present." : "No git delta is present."),
+        ? issue("git_delta", "warning", `Git delta is large (${git.diff_tokens.toLocaleString()} estimated tokens).`,
+          "The git diff since the session started is very large.",
+          { advice: "Commit your work, then start a new session.", command: "relay session start" })
+        : ok("git_delta", git.diff_present ? "Git delta is present." : "No git delta is present.",
+          git.diff_present ? "The git diff is a normal size." : "No changes since the session started."),
     !session.exists
-      ? finding("session", "warning", "No active Relay session found; git diff falls back to HEAD.",
-        "No Relay session is active, so run relay session start.")
+      ? issue("session", "warning", "No active Relay session found; git diff falls back to HEAD.", "No Relay session is active.", restart)
       : session.valid
-        ? finding("session", "ok", "Relay session metadata is readable.")
-        : finding("session", "error", session.error ?? ".relay/session.json is invalid.",
-          ".relay/session.json cannot be read, so run relay session start."),
+        ? ok("session", "Relay session metadata is readable.", "A session is active.")
+        : issue("session", "error", session.error ?? ".relay/session.json is invalid.", ".relay/session.json cannot be read.", restart),
     prefix.matches_session === false
-      ? finding("prefix", "warning", `Prefix drift detected: ${prefix.drift_reasons.join(", ") || "prefix changed"}.`,
-        "The stable part of the prompt has changed since the session started.")
-      : finding("prefix", "ok", "Prefix hash is stable for the available session metadata."),
+      ? issue("prefix", "warning",
+        `Prefix drift detected: ${prefix.drift_reasons.join(", ") || "prefix changed"}${changed ? ` (changed: ${changed})` : ""}.`,
+        changed
+          ? `The stable part of the prompt changed since the session started: ${changed}.`
+          : "The stable part of the prompt changed since the session started.",
+        { advice: "Start a new session if you meant to change it.", command: "relay session start" })
+      : ok("prefix", "Prefix hash is stable for the available session metadata.", "No change found in the stable part."),
     !state.exists
-      ? finding("semantic_state", "warning", "No semantic state file found; empty state is used.",
-        "There is no saved memory file, so Relay is using empty memory.")
+      ? issue("semantic_state", "warning", "No semantic state file found; empty state is used.",
+        "There is no saved memory file, so Relay is using empty memory.", { advice: "Create it.", command: "relay init" })
       : state.valid_json
-        ? finding("semantic_state", "ok", "Semantic state is readable.")
-        : finding("semantic_state", "error", state.error ?? "Semantic state is invalid JSON.",
-          "The saved memory file is not valid JSON, so run relay gc restore.")
+        ? ok("semantic_state", "Semantic state is readable.", "The saved memory file is readable.")
+        : issue("semantic_state", "error", state.error ?? "Semantic state is invalid JSON.", "The saved memory file is damaged.",
+          { advice: "Restore the last good copy.", command: "relay gc restore" })
   ];
 
   const status = findings.some((f) => f.status === "error")

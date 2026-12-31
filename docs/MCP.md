@@ -281,7 +281,7 @@ Returns structured health findings for the full Relay workspace.
 | Field | Value |
 |-------|-------|
 | **Input** | None |
-| **Returns** | JSON object with health findings array (each with `level`, `area`, `message`, `action`), plus `session`, `budget`, and `git` summaries |
+| **Returns** | JSON object with health findings array (each with `id`, `status`, `message`, `summary`, and, when something is wrong, `advice` and often a `command` that fixes it), plus `session`, `budget`, and `git` summaries |
 | **When to use** | At the start of a coding session, when context looks stale, after pulling new changes, or when other tools return unexpected results. |
 | **Health areas checked:** | Config validity, session state, semantic state freshness, prefix drift (has the codebase changed since the last session start?), token budget, git delta presence |
 

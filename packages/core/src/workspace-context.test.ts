@@ -231,3 +231,12 @@ test("readRelayWorkspace reports the limits it enforces for the configured model
 
   assert.deepEqual([budget.warning_limit, budget.confirmation_threshold, budget.hard_limit], [64000, 89600, 108800]);
 });
+
+test("each problem comes with its own limit and a way to fix it", () => {
+  const cwd = tempWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+  writeFileSync(join(cwd, ".relay", "config.json"), JSON.stringify({ tokens: { warningLimit: 5, requireConfirmationAbove: 10, hardLimit: 90000 } }));
+  const { findings } = summarizeContextHealth(readRelayWorkspace({ cwd }));
+  assert.match(findings.find((f) => f.id === "token_budget")?.summary ?? "", /confirmation limit of 10 tokens/);
+  for (const f of findings.filter((f) => f.status !== "ok")) assert.ok(f.advice, f.id);
+});

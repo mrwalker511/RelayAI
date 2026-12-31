@@ -11,9 +11,10 @@ import {
 } from "../audit/savings.js";
 import { loadRelayConfig } from "../config/load-config.js";
 import { readRelayWorkspace, summarizeContextHealth } from "../workspace-context.js";
-import type { HealthFindingId, HealthStatus, RelayWorkspaceSnapshot } from "../workspace-context.js";
-import { askFailed, describeEvent, eventDetails, finite, text } from "./event-details.js";
-import type { EventDetailGroup } from "./event-details.js";
+import type { HealthFinding, RelayWorkspaceSnapshot } from "../workspace-context.js";
+import { changedPrefixParts, namePrefixParts } from "../context/prefix-parts.js";
+import { askFailed, describeEvent, eventDetails, failureOf, finite, text } from "./event-details.js";
+import type { EventDetailGroup, EventSummary } from "./event-details.js";
 
 const CONTEXT_REFRESH_MS = 10_000;
 const ANOMALY_WINDOW_MS = 10 * 60_000;
@@ -22,29 +23,33 @@ const ACTIVITY_ROWS = 50;
 
 export type StatusLevel = "healthy" | "warning" | "problem";
 
+interface Issue {
+  reason: string;
+  advice?: string;
+  command?: string;
+}
+
 /**
  * Everything the dashboard page receives. Fields are picked one by one so that
  * diffs, prompts, file contents and semantic state can never reach the browser.
  */
 export interface DashboardData {
-  status: { level: StatusLevel; reason: string };
+  status: { level: StatusLevel } & Issue;
   /** One entry per health check; empty when the workspace could not be read. */
-  checks: Array<{ id: HealthFindingId; status: HealthStatus; summary: string }>;
+  checks: Array<Pick<HealthFinding, "id" | "status" | "summary" | "advice" | "command">>;
   /** Estimated by Relay's tokenizer from the workspace as it is now. */
   context: null | {
     zones: { static_block: number; state_layer: number; dynamic_input: number };
     total: number;
     limits: { warning: number; confirm: number; hard: number };
     budget_status: RelayWorkspaceSnapshot["budget"]["status"];
-    /** Zones that no longer match the start of the session. */
-    changed_zones: Array<"static_block" | "state_layer">;
-    /** Relay's estimate of each recent prompt, oldest first. */
-    recent: Array<{ ts: string; tokens: number }>;
   };
   cache: {
     /** From provider-reported usage; null until a call records it. */
     measured: null | { last_call_share: number; last_call_at: string; overall_share: number; calls: number; recent: Array<{ ts: string; share: number }> };
     stable_part: "unchanged" | "changed" | "first_call" | null;
+    /** Names of the parts that changed since the call before, when recorded. */
+    changed_parts: string | null;
   };
   speed: null | { recent: Array<{ ts: string; ms: number; failed: boolean }> };
   savings: null | {
@@ -53,7 +58,7 @@ export interface DashboardData {
     cost: null | { saved: number; price_per_million: number };
   };
   price_per_million: number | null;
-  activity: Array<{ id: string; ts: string; type: string; result: string; failed: boolean; details: EventDetailGroup[] }>;
+  activity: Array<{ id: string; ts: string; type: string; details: EventDetailGroup[] } & EventSummary>;
 }
 
 export interface DashboardOptions {
@@ -85,41 +90,68 @@ interface Workspace {
 }
 
 function buildStatus(events: AuditEvent[], workspace: Workspace, logError: boolean, now: number): DashboardData["status"] {
-  const problems: string[] = [];
-  const warnings: string[] = [];
+  const problems: Issue[] = [];
+  const warnings: Issue[] = [];
   const { snapshot } = workspace;
 
-  if (logError) problems.push("The activity log .relay/audit.log cannot be read.");
+  if (logError) problems.push({ reason: "The activity log .relay/audit.log cannot be read.", advice: "Check the file's permissions." });
   const lastCall = findLast(events, (e) => e.event === "ask" && finite(e.provider_exit_code) !== undefined);
   if (lastCall && askFailed(lastCall)) {
-    problems.push(`The last call to ${text(lastCall.provider) || "the provider"} failed with exit code ${finite(lastCall.provider_exit_code)}.`);
+    const failure = failureOf(lastCall);
+    problems.push(failure
+      ? { reason: `The last call failed. ${failure.summary}`, advice: failure.advice }
+      : {
+        reason: `The last call to ${text(lastCall.provider) || "the provider"} failed with exit code ${finite(lastCall.provider_exit_code)}.`,
+        advice: "Read the error in the terminal that ran relay ask."
+      });
   }
   const lastPrompt = findLast(events, (e) => e.event === "ask" || e.event === "budget_blocked");
-  if (lastPrompt?.event === "budget_blocked") problems.push("The last prompt was blocked because it was over the hard limit.");
+  if (lastPrompt?.event === "budget_blocked") {
+    problems.push({
+      reason: "The last prompt was not sent because it was over the hard limit.",
+      advice: "Compact the session history, or commit your work and start a new session.",
+      command: "relay gc run"
+    });
+  }
 
   if (!workspace.initialized) {
-    warnings.push("Relay is not set up in this folder, so run relay init.");
+    warnings.push({ reason: "Relay is not set up in this folder.", advice: "Run relay init in the project folder.", command: "relay init" });
   } else if (!snapshot) {
-    problems.push("Relay could not read the project context. Run relay doctor.");
+    problems.push({ reason: "Relay could not read the project context.", advice: "See what is wrong.", command: "relay doctor" });
   } else {
-    for (const f of summarizeContextHealth(snapshot).findings) {
-      if (f.status !== "ok") (f.status === "error" ? problems : warnings).push(f.summary);
+    for (const { status, summary, advice, command } of summarizeContextHealth(snapshot).findings) {
+      if (status !== "ok") (status === "error" ? problems : warnings).push({ reason: summary, advice, command });
     }
   }
 
   const lastMcp = findLast(events, (e) => e.event === "mcp_call");
-  if (lastMcp?.ok === false) warnings.unshift(`The last MCP tool call, ${text(lastMcp.tool)}, failed.`);
+  if (lastMcp?.ok === false) {
+    warnings.unshift({ reason: `The last agent call, ${text(lastMcp.tool)}, failed.`, advice: "Check the workspace.", command: "relay doctor" });
+  }
   const lastAnomaly = findLast(events, (e) => e.event === "anomaly");
   if (lastAnomaly && now - Date.parse(lastAnomaly.ts) < ANOMALY_WINDOW_MS) {
-    warnings.unshift("Relay saw unusually many calls in one minute, which can mean a loop.");
+    warnings.unshift({ reason: "Relay saw unusually many calls in one minute.", advice: "Check that no script or agent is stuck in a loop." });
   }
   if (workspace.initialized && !workspace.auditEnabled) {
-    warnings.unshift("Audit logging is off, so new calls will not show here.");
+    warnings.unshift({ reason: "Audit logging is off, so new calls will not show here.", advice: "Set audit.enabled to true in .relay/config.json." });
   }
 
-  if (problems.length > 0) return { level: "problem", reason: problems[0] };
-  if (warnings.length > 0) return { level: "warning", reason: warnings[0] };
-  return { level: "healthy", reason: "Context is within its limits and nothing needs attention." };
+  if (problems.length > 0) return { level: "problem", ...problems[0] };
+  if (warnings.length > 0) return { level: "warning", ...warnings[0] };
+  return { level: "healthy", reason: "Nothing needs your attention." };
+}
+
+/** The last prompt before each one, in its own session, that did not fail. */
+function previousAsks(asks: AuditEvent[]): Map<AuditEvent, AuditEvent> {
+  const latest = new Map<string, AuditEvent>();
+  const previous = new Map<AuditEvent, AuditEvent>();
+  for (const ask of asks) {
+    const session = text(ask.session_id);
+    const before = latest.get(session);
+    if (before) previous.set(ask, before);
+    if (!askFailed(ask)) latest.set(session, ask);
+  }
+  return previous;
 }
 
 export function buildDashboardData(
@@ -144,6 +176,7 @@ export function buildDashboardData(
   });
   const lastShare = last ? measuredCacheHitRate(computeMeasuredSavings([last], pricing)) : null;
 
+  const previous = previousAsks(asks);
   const lastAsk = asks.at(-1);
   let stablePart: DashboardData["cache"]["stable_part"] = null;
   if (lastAsk && typeof lastAsk.prefix_stable === "boolean") {
@@ -167,22 +200,22 @@ export function buildDashboardData(
       zones: { static_block, state_layer, dynamic_input },
       total,
       limits: { warning: warning_limit, confirm: confirmation_threshold, hard: hard_limit },
-      budget_status: status,
-      changed_zones: snapshot.prefix.changed_zones,
-      recent: asks.filter((e) => finite(e.budget_tokens) !== undefined).slice(-TREND_CALLS)
-        .map((e) => ({ ts: e.ts, tokens: finite(e.budget_tokens)! }))
+      budget_status: status
     };
   }
 
   return {
     status: buildStatus(events, workspace, options.logError ?? false, options.now),
-    checks: snapshot ? summarizeContextHealth(snapshot).findings.map(({ id, status, summary }) => ({ id, status, summary })) : [],
+    checks: snapshot ? summarizeContextHealth(snapshot).findings.map(({ id, status, summary, advice, command }) => ({ id, status, summary, advice, command })) : [],
     context,
     cache: {
       measured: last && lastShare !== null && overallShare !== null
         ? { last_call_share: lastShare, last_call_at: last.ts, overall_share: overallShare, calls: totals.callsWithUsage, recent: shares }
         : null,
-      stable_part: stablePart
+      stable_part: stablePart,
+      changed_parts: stablePart === "changed" && lastAsk
+        ? namePrefixParts(changedPrefixParts(previous.get(lastAsk)?.prefix_parts, lastAsk.prefix_parts) ?? []) || null
+        : null
     },
     speed: recent.length > 0 ? { recent } : null,
     savings: totals.callsWithUsage > 0
@@ -200,7 +233,7 @@ export function buildDashboardData(
         ts: e.ts,
         type: text(e.event, 30),
         ...describeEvent(e),
-        details: eventDetails(e, price)
+        details: eventDetails(e, previous.get(e), price)
       }))
   };
 }

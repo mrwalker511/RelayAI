@@ -1,5 +1,9 @@
+import type { ProviderFailure } from "./failures.js";
+
 export interface ProviderResult {
   exitCode: number;
+  /** Why the call failed, when the provider is able to say. */
+  failure?: ProviderFailure;
   /**
    * Text to parse usage from, present only when sendPrompt was called with
    * { capture: true }: the provider's stdout, or its separate usage report.

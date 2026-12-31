@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- False prefix drift warnings: `relay session start` ignored `context.hierarchical` and saved semantic state, and commands built the state layer in different ways. All of them now share one implementation, including `relay cache fingerprint`
+- The MCP server and `relay doctor` ignored `RELAY_BASE_CONFIG`, so they could report different settings from the ones `relay ask` enforces. All three now share one config loader
+- MCP token limits now show the values actually enforced for the configured model
+- Session-start hooks regenerate the signature map before recording the session, so the new map no longer counts as drift
 - `relay doctor` no longer reports built-in providers as "not configured", and checks the provider that `routing.gc` selects
 - `docs/MCP.md`: corrected the Claude Code setup, which pointed to a settings file Claude Code does not read
 - CI: restored the `tsx` specifier in `pnpm-lock.yaml` after the zod 4.6.7 merge reset it, so `pnpm install --frozen-lockfile` passes again

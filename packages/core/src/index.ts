@@ -1,4 +1,5 @@
 export * from "./config/relay-config.js";
+export * from "./config/load-config.js";
 export * from "./utils/fs.js";
 export * from "./utils/output-filter.js";
 export * from "./utils/merge.js";

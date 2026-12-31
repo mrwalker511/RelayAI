@@ -8,11 +8,9 @@ import { runMcpServer } from "./mcp-server.js";
 import { BASH_COMPLETION, ZSH_COMPLETION, FISH_COMPLETION, installHint } from "./completions.js";
 import {
   DEFAULT_RELAY_CONFIG,
-  RelayConfigSchema,
+  loadRelayConfig,
   buildPromptPayload,
-  buildPrioritizedFileIndex,
   buildStaticBlock,
-  buildStateLayer,
   buildDynamicInput,
   checkTokenBudget,
   compactHistoryToState,
@@ -25,6 +23,7 @@ import {
   estimateTokens,
   estimateZoneAwareInputCost,
   getGitDiffSince,
+  readStateLayer,
   getGitDiffSinceAsync,
   getStagedDiff,
   getStagedDiffAsync,
@@ -32,7 +31,6 @@ import {
   inspectCacheDiagnostics,
   inspectZoneTokens,
   listTrackedFiles,
-  buildPrioritizedFileIndexAsync,
   loadHierarchicalContext,
   renderBranchSections,
   readOptional,
@@ -45,8 +43,7 @@ import {
   parseProviderUsage,
   computeMeasuredSavings,
   summarizePrefixStability,
-  projectSavingsFromHistory,
-  deepMerge
+  projectSavingsFromHistory
 } from "@relay-cache/core";
 import type { RelayConfig, StaticBlockInput, TokenEstimateOptions, ProviderUsage, ZoneTokenReport } from "@relay-cache/core";
 
@@ -88,45 +85,13 @@ function ensureRelayDir(): void {
 }
 
 function readRelayConfig(): RelayConfig {
-  // Load optional base config from RELAY_BASE_CONFIG env var (file path)
-  let baseRaw: Record<string, unknown> = {};
-  const baseConfigPath = process.env["RELAY_BASE_CONFIG"];
-  if (baseConfigPath) {
-    const baseText = readOptional(baseConfigPath, "");
-    if (!baseText) {
-      process.stderr.write(`Warning: RELAY_BASE_CONFIG file not found: ${baseConfigPath}\n`);
-    } else {
-      try {
-        baseRaw = JSON.parse(baseText) as Record<string, unknown>;
-      } catch {
-        process.stderr.write(`Error: RELAY_BASE_CONFIG file is not valid JSON: ${baseConfigPath}\n`);
-        process.exit(1);
-      }
-      const baseValidation = RelayConfigSchema.safeParse(baseRaw);
-      if (!baseValidation.success) {
-        process.stderr.write(`Error: RELAY_BASE_CONFIG file is invalid: ${baseConfigPath}\n  ${baseValidation.error.message}\n`);
-        process.exit(1);
-      }
-    }
-  }
-
-  // Load local .relay/config.json (overrides base)
-  const configPath = join(relayDir, "config.json");
-  const configText = readOptional(configPath, "");
-  const localRaw: Record<string, unknown> = configText ? (() => {
-    try { return JSON.parse(configText) as Record<string, unknown>; }
-    catch { process.stderr.write("Error: .relay/config.json is not valid JSON.\n"); process.exit(1); }
-  })() : {};
-
-  // Deep-merge base ← local, then validate through Zod (fills remaining defaults)
-  const merged = baseConfigPath ? deepMerge(baseRaw, localRaw) : localRaw;
-  try {
-    return RelayConfigSchema.parse(merged);
-  } catch (error) {
-    const src = baseConfigPath ? "merged config" : ".relay/config.json";
-    process.stderr.write(`Error: ${src} is invalid: ${(error as Error).message}\n`);
+  const { valid, error, warning, value } = loadRelayConfig(relayDir);
+  if (warning) process.stderr.write(`Warning: ${warning}\n`);
+  if (!valid) {
+    process.stderr.write(`Error: ${error}\n`);
     process.exit(1);
   }
+  return value;
 }
 
 function parseNonNegativeNumber(value: string): number {
@@ -217,13 +182,6 @@ function readContextInputs(
   };
 }
 
-function readStaticBlockInput(
-  dir: string,
-  opts?: { cfg?: RelayConfig; prompt?: string; gitDiff?: string }
-): StaticBlockInput {
-  return readContextInputs(dir, opts).staticBlockInput;
-}
-
 function safeGetGitDiff(baseRef: string): string {
   try {
     return getGitDiffSince(baseRef);
@@ -263,8 +221,7 @@ async function safeGetStagedDiffAsync(): Promise<string> {
 function buildZonesForAsk(
   prompt: string,
   baseRef: string,
-  semanticState: string,
-  files: string,
+  stateLayer: string,
   staticBlockInput: StaticBlockInput = {},
   diffOverride?: string,
   diffMode?: "full" | "summarized" | "auto",
@@ -274,7 +231,7 @@ function buildZonesForAsk(
 ) {
   return {
     staticBlock: buildStaticBlock(staticBlockInput),
-    stateLayer: buildStateLayer({ semanticStateJson: semanticState, fileIndex: files }),
+    stateLayer,
     dynamicInput: buildDynamicInput({
       prompt,
       gitDiff: diffOverride ?? safeGetGitDiff(baseRef),
@@ -388,11 +345,8 @@ session.command("start").description("Start a git-anchored Relay session.").acti
   ensureRelayDir();
   const cfg = readRelayConfig();
   const trackedPaths = listTrackedFiles();
-  const staticBlock = buildStaticBlock(readStaticBlockInput(relayDir));
-  const stateLayer = buildStateLayer({
-    semanticStateJson: serializeSemanticState(createEmptySemanticState()),
-    fileIndex: buildPrioritizedFileIndex(process.cwd(), { limit: cfg.files.maxIndex }).join("\n")
-  });
+  const staticBlock = buildStaticBlock(readContextInputs(relayDir, { cfg }).staticBlockInput);
+  const stateLayer = readStateLayer(process.cwd(), cfg);
   const prefixHash = getPrefixHash(staticBlock, stateLayer);
   const snapshot = createSessionSnapshot(trackedPaths, {
     prefixHash,
@@ -474,18 +428,15 @@ program.command("ask")
         window_ms: 60_000
       });
     }
-    const semanticState = readOptional(join(relayDir, "memory", "semantic-state.json"), serializeSemanticState(createEmptySemanticState()));
     const baseRef = (activeSessionData.base_git_sha as string | undefined) ?? "HEAD";
 
-    // Parallelize the two git subprocess calls — they're independent of each other.
-    const [filesArr, activeDiff] = await Promise.all([
-      buildPrioritizedFileIndexAsync(process.cwd(), { limit: cfg.files.maxIndex }),
-      options.staged ? safeGetStagedDiffAsync() : safeGetGitDiffAsync(baseRef),
-    ]);
-    const files = filesArr.join("\n");
+    // Start the diff first so git works on it while the state layer is built.
+    const pendingDiff = options.staged ? safeGetStagedDiffAsync() : safeGetGitDiffAsync(baseRef);
+    const stateLayer = readStateLayer(process.cwd(), cfg);
+    const activeDiff = await pendingDiff;
     const { staticBlockInput: staticInput, relevantContext } = readContextInputs(relayDir, { cfg, prompt, gitDiff: activeDiff });
     const tokenizerOptions = tokenizerOptionsFor(cfg);
-    const zones = buildZonesForAsk(prompt, baseRef, semanticState, files, staticInput, activeDiff, options.diffMode, options.includeTimestamp, relevantContext, tokenizerOptions);
+    const zones = buildZonesForAsk(prompt, baseRef, stateLayer, staticInput, activeDiff, options.diffMode, options.includeTimestamp, relevantContext, tokenizerOptions);
     const payload = buildPromptPayload(zones);
     const resolvedTokens = resolveTokenBudget(cfg);
     const budget = checkTokenBudget(payload, resolvedTokens, tokenizerOptions);
@@ -692,9 +643,9 @@ program
 
 const cache = program.command("cache").description("Inspect deterministic prompt-cache metadata.");
 cache.command("fingerprint").description("Print current static/state prefix hash.").action(() => {
-  const semanticState = readOptional(join(relayDir, "memory", "semantic-state.json"), serializeSemanticState(createEmptySemanticState()));
-  const staticBlock = buildStaticBlock(readStaticBlockInput(relayDir));
-  const stateLayer = buildStateLayer({ semanticStateJson: semanticState });
+  const cfg = readRelayConfig();
+  const staticBlock = buildStaticBlock(readContextInputs(relayDir, { cfg }).staticBlockInput);
+  const stateLayer = readStateLayer(process.cwd(), cfg);
   console.log(getPrefixHash(staticBlock, stateLayer));
 });
 cache.command("inspect")
@@ -710,18 +661,16 @@ cache.command("inspect")
     useRecordedHistory?: boolean;
   }) => {
     ensureRelayDir();
-    const semanticState = readOptional(join(relayDir, "memory", "semantic-state.json"), serializeSemanticState(createEmptySemanticState()));
     const sessionPath = join(relayDir, "session.json");
     const sessionExists = existsSync(sessionPath);
     const sessionData = sessionExists ? parseSessionJson(readFileSync(sessionPath, "utf8")) : {};
     const baseRef = (sessionData.base_git_sha as string | undefined) ?? "HEAD";
     const cfg = readRelayConfig();
-    const files = buildPrioritizedFileIndex(process.cwd(), { limit: cfg.files.maxIndex }).join("\n");
+    const stateLayer = readStateLayer(process.cwd(), cfg);
     const gitDiff = safeGetGitDiff(baseRef);
     const tokenizerOptions = tokenizerOptionsFor(cfg);
     const { staticBlockInput, relevantContext } = readContextInputs(relayDir, { cfg, prompt: "(cache inspect)", gitDiff });
     const staticBlock = buildStaticBlock(staticBlockInput);
-    const stateLayer = buildStateLayer({ semanticStateJson: semanticState, fileIndex: files });
     const dynamicInput = buildDynamicInput({ prompt: "(cache inspect)", gitDiff, relevantContext, tokenizerOptions });
     const savedPrefixHash = sessionData.prefix_hash as string | undefined;
     const savedStaticBlockHash = sessionData.static_block_hash as string | undefined;
@@ -781,13 +730,12 @@ cache.command("warm")
   .action(async (options: { provider?: string; dryRun?: boolean }) => {
     ensureRelayDir();
     const cfg = readRelayConfig();
-    const semanticState = readOptional(join(relayDir, "memory", "semantic-state.json"), serializeSemanticState(createEmptySemanticState()));
-    const files = buildPrioritizedFileIndex(process.cwd(), { limit: cfg.files.maxIndex }).join("\n");
+    const stateLayer = readStateLayer(process.cwd(), cfg);
     const tokenizerOptions = tokenizerOptionsFor(cfg);
     const { staticBlockInput, relevantContext } = readContextInputs(relayDir, { cfg, prompt: "(cache warm)", gitDiff: "" });
     const zones = {
       staticBlock: buildStaticBlock(staticBlockInput),
-      stateLayer: buildStateLayer({ semanticStateJson: semanticState, fileIndex: files }),
+      stateLayer,
       dynamicInput: buildDynamicInput({ prompt: "(cache warm)", gitDiff: "", relevantContext, tokenizerOptions })
     };
     const payload = buildPromptPayload(zones);
@@ -841,15 +789,14 @@ tokens.command("budget").description("Show current token budget.").action(() => 
 tokens.command("inspect").description("Show zone-by-zone token breakdown for the current session state.").action(() => {
   ensureRelayDir();
   const cfg = readRelayConfig();
-  const semanticState = readOptional(join(relayDir, "memory", "semantic-state.json"), serializeSemanticState(createEmptySemanticState()));
-  const files = buildPrioritizedFileIndex(process.cwd(), { limit: cfg.files.maxIndex }).join("\n");
+  const stateLayer = readStateLayer(process.cwd(), cfg);
   const sessionText = readOptional(join(relayDir, "session.json"), "{}");
   const sessionData = parseSessionJson(sessionText);
   const baseRef = (sessionData.base_git_sha as string | undefined) || "HEAD";
   const tokenizerOptions = tokenizerOptionsFor(cfg);
   const gitDiff = safeGetGitDiff(baseRef);
   const { staticBlockInput, relevantContext } = readContextInputs(relayDir, { cfg, prompt: "(inspect)", gitDiff });
-  const zones = buildZonesForAsk("(inspect)", baseRef, semanticState, files, staticBlockInput, gitDiff, undefined, undefined, relevantContext, tokenizerOptions);
+  const zones = buildZonesForAsk("(inspect)", baseRef, stateLayer, staticBlockInput, gitDiff, undefined, undefined, relevantContext, tokenizerOptions);
   const report = inspectZoneTokens(zones, tokenizerOptions);
   const resolvedTokens = resolveTokenBudget(cfg);
   console.log(JSON.stringify({
@@ -1007,13 +954,13 @@ context.command("inspect").description("Print current context construction diagn
   const sessionExists = existsSync(sessionPath);
   const sessionData = sessionExists ? parseSessionJson(readFileSync(sessionPath, "utf8")) : {};
   const baseRef = (sessionData.base_git_sha as string | undefined) ?? "HEAD";
-  const files = buildPrioritizedFileIndex(process.cwd(), { limit: cfg.files.maxIndex }).join("\n");
+  const stateLayer = readStateLayer(process.cwd(), cfg);
   const gitDiff = safeGetGitDiff(baseRef);
   const tokenizerOptions = tokenizerOptionsFor(cfg);
   const { staticBlockInput, relevantContext } = readContextInputs(relayDir, { cfg, prompt: "(inspect)", gitDiff });
   const zones = {
     staticBlock: buildStaticBlock(staticBlockInput),
-    stateLayer: buildStateLayer({ semanticStateJson: semanticState, fileIndex: files }),
+    stateLayer,
     dynamicInput: buildDynamicInput({ prompt: "(inspect)", gitDiff, relevantContext, tokenizerOptions })
   };
   const zoneTokens = inspectZoneTokens(zones, tokenizerOptions);

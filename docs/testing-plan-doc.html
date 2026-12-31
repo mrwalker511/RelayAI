@@ -389,7 +389,7 @@ CLI on your PATH and <code>codex login</code> (it makes real Codex calls):</p>
 <h2>2. Hook Verification</h2>
 <p>RelayAI ships lifecycle hooks for three coding agents. Each hook set automates:</p>
 <ul>
-<li><strong>Session start</strong> - <code>relay session start</code> (records base git SHA) + <code>pnpm sigmap</code> (builds structural skeleton)</li>
+<li><strong>Session start</strong> - <code>pnpm sigmap</code> (builds structural skeleton), then <code>relay session start</code> (records base git SHA)</li>
 <li><strong>Turn end / agent stop</strong> - <code>relay gc run</code> (compacts session history into semantic state)</li>
 <li><strong>After file edits</strong> - <code>pnpm sigmap</code> (keeps structural skeleton current)</li>
 </ul>

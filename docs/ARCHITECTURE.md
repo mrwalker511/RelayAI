@@ -91,7 +91,7 @@ The three-zone payload builder. `payload-builder.ts` assembles zones in a fixed 
 
 ### `packages/core/src/git/`
 
-Git-anchored delta prompting. When `relay session start` runs, `snapshot.ts` records the current `HEAD` SHA as `base_git_sha` in `.relay/session.json`. On every subsequent `relay ask`, `delta-builder.ts` calls `git diff <base_git_sha>` and injects only the diff into `DYNAMIC_INPUT` — not the full file contents. `tracked-files.ts` calls `git ls-files` to enumerate the project file index placed in `STATE_LAYER`. `diff.ts` contains the raw diff execution logic, and `untracked.ts` adds new files that `git diff` leaves out, with limits on size and likely secrets. Both modules provide async variants (`getGitDiffSinceAsync`, `buildPrioritizedFileIndexAsync`) used by the `relay ask` handler to run the two git subprocess calls concurrently via `Promise.all`.
+Git-anchored delta prompting. When `relay session start` runs, `snapshot.ts` records the current `HEAD` SHA as `base_git_sha` in `.relay/session.json`. On every subsequent `relay ask`, `delta-builder.ts` calls `git diff <base_git_sha>` and injects only the diff into `DYNAMIC_INPUT` — not the full file contents. `tracked-files.ts` calls `git ls-files` to enumerate the project file index placed in `STATE_LAYER`. `diff.ts` contains the raw diff execution logic, and `untracked.ts` adds new files that `git diff` leaves out, with limits on size and likely secrets. `relay ask` starts the async diff (`getGitDiffSinceAsync`) before building the state layer, so git works on both at once.
 
 ### `packages/core/src/memory/`
 

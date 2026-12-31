@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_RELAY_CONFIG, RelayConfigSchema, resolveTokenBudget } from "./config/relay-config.js";
+import { loadRelayConfig } from "./config/load-config.js";
+import type { LoadedRelayConfig } from "./config/load-config.js";
+import { resolveTokenBudget } from "./config/relay-config.js";
 import type { RelayConfig } from "./config/relay-config.js";
 import { loadHierarchicalContext, renderBranchSections } from "./context/hierarchical-loader.js";
 import { buildDynamicInput } from "./context/dynamic-input.js";
@@ -25,12 +27,7 @@ export interface RelayWorkspaceOptions {
 export interface RelayWorkspaceSnapshot {
   cwd: string;
   relay_dir: string;
-  config: {
-    valid: boolean;
-    path: string;
-    error: string | null;
-    value: RelayConfig;
-  };
+  config: LoadedRelayConfig;
   session: {
     exists: boolean;
     path: string;
@@ -109,19 +106,6 @@ function parseJsonObject(text: string): { valid: boolean; data: Record<string, u
     return { valid: false, data: {}, error: "JSON value is not an object." };
   } catch (error) {
     return { valid: false, data: {}, error: (error as Error).message };
-  }
-}
-
-function readRelayConfig(configPath: string): RelayWorkspaceSnapshot["config"] {
-  const configText = readOptional(configPath, "");
-  if (!configText) {
-    return { valid: true, path: configPath, error: null, value: DEFAULT_RELAY_CONFIG };
-  }
-
-  try {
-    return { valid: true, path: configPath, error: null, value: RelayConfigSchema.parse(JSON.parse(configText)) };
-  } catch (error) {
-    return { valid: false, path: configPath, error: (error as Error).message, value: DEFAULT_RELAY_CONFIG };
   }
 }
 
@@ -210,24 +194,42 @@ function buildPrefixReport(
   };
 }
 
+function resolveStateLayerInputs(
+  cwd: string,
+  config: RelayConfig,
+  state: SemanticState | null
+): { semanticStateJson: string; fileIndex: string[] } {
+  const priorityPaths = [
+    ...(state?.code_changes ?? []),
+    ...(state?.next_actions ?? []),
+  ].join(" ").match(/[\w./\\-]+\.[a-z]+/g) ?? [];
+  return {
+    semanticStateJson: serializeSemanticState(state ? trimSemanticState(state, { cwd }) : createEmptySemanticState()),
+    fileIndex: buildPrioritizedFileIndex(cwd, { limit: config.files.maxIndex, priorityPaths })
+  };
+}
+
+/**
+ * Builds STATE_LAYER from the workspace. Every command must use this: the state
+ * layer is part of the cached prefix, so building it in two different ways
+ * looks like prefix drift.
+ */
+export function readStateLayer(cwd: string, config: RelayConfig): string {
+  const { parsed } = readSemanticState(join(cwd, ".relay", "memory", "semantic-state.json"));
+  const { semanticStateJson, fileIndex } = resolveStateLayerInputs(cwd, config, parsed);
+  return buildStateLayer({ semanticStateJson, fileIndex: fileIndex.join("\n") });
+}
+
 export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWorkspaceSnapshot {
   const cwd = options.cwd ?? process.cwd();
   const prompt = options.prompt ?? "(inspect)";
   const relayDir = join(cwd, ".relay");
-  const config = readRelayConfig(join(relayDir, "config.json"));
+  const config = loadRelayConfig(relayDir);
   const state = readSemanticState(join(relayDir, "memory", "semantic-state.json"));
   const session = readSession(join(relayDir, "session.json"));
   const baseRef = (session.base_git_sha && session.base_git_sha !== "unknown") ? session.base_git_sha : "HEAD";
   const trackedPaths = listTrackedFiles(cwd);
-  const stateFiles = [
-    ...(state.parsed?.code_changes ?? []),
-    ...(state.parsed?.next_actions ?? []),
-  ].join(" ").match(/[\w./\\-]+\.[a-z]+/g) ?? [];
-  const includedPaths = buildPrioritizedFileIndex(cwd, {
-    limit: config.value.files.maxIndex,
-    priorityPaths: stateFiles,
-  });
-  const trimmedState = state.parsed ? trimSemanticState(state.parsed, { cwd }) : createEmptySemanticState();
+  const { semanticStateJson, fileIndex: includedPaths } = resolveStateLayerInputs(cwd, config.value, state.parsed);
   let gitDiff = "";
   let gitError: string | null = null;
   try {
@@ -264,7 +266,7 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
       sourceSnapshot,
       domainContext,
     }),
-    stateLayer: buildStateLayer({ semanticStateJson: serializeSemanticState(trimmedState), fileIndex: includedPaths.join("\n") }),
+    stateLayer: buildStateLayer({ semanticStateJson, fileIndex: includedPaths.join("\n") }),
     dynamicInput: buildDynamicInput({ prompt, gitDiff: gitError ?? gitDiff, relevantContext, tokenizerOptions })
   };
   const payload = buildPromptPayload(zones);
@@ -304,9 +306,9 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
       tokens: budget.tokens,
       status: budget.status,
       message: budget.message,
-      warning_limit: config.value.tokens.warningLimit,
-      confirmation_threshold: config.value.tokens.requireConfirmationAbove,
-      hard_limit: config.value.tokens.hardLimit
+      warning_limit: resolvedTokens.warningLimit,
+      confirmation_threshold: resolvedTokens.requireConfirmationAbove,
+      hard_limit: resolvedTokens.hardLimit
     }
   };
 }

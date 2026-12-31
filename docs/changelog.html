@@ -299,6 +299,7 @@
 </ul>
 <h3>Fixed</h3>
 <ul>
+<li>CI: restored the <code>tsx</code> specifier in <code>pnpm-lock.yaml</code> after the zod 4.6.7 merge reset it, so <code>pnpm install --frozen-lockfile</code> passes again</li>
 <li>Token counting no longer crashes on text such as <code>&lt;|endoftext|&gt;</code> or stalls on very long unbroken lines</li>
 <li>Session diffs now include new files that have not been added to git; previously they were silently missing from <code>relay ask</code>, <code>relay diff</code>, and the MCP tools. Likely secrets, binaries, and oversized files are named without their content</li>
 <li>MCP tools no longer report &quot;no changes&quot; when the diff is over 1 MB. If a diff cannot be read, the reason now appears in the payload, the <code>error</code> field, and <code>inspect_context_health</code></li>

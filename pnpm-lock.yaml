@@ -18,7 +18,7 @@ importers:
         specifier: ^18.4.2
         version: 18.4.2
       tsx:
-        specifier: ^4.23.1
+        specifier: ^4.23.15
         version: 4.23.15
       typescript:
         specifier: ^7.0.2

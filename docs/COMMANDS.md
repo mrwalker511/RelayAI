@@ -74,7 +74,9 @@ Reports prompt-cache savings from the audit log in two clearly-labeled sections:
 
 ## `relay diff`
 
-Prints the git diff since the current session base SHA.
+Prints the git diff since the current session base SHA, including new files that have not been added to git yet.
+
+For new files, ignored files and `.relay/` are left out. Likely secrets (such as `.env` or `*.pem`), binary files, symlinks, files over 256 KB, and anything past 1 MB in total are named without their content. At most 200 new files are shown. These limits do not apply to files git already tracks. `--staged` shows only staged changes.
 
 ---
 

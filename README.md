@@ -13,7 +13,7 @@ Relay is not a model or a coding agent. It prepares the context, then hands it t
 **What you get**
 
 - **Cache-friendly prompts:** project rules and file lists stay in a fixed order at the start of every prompt.
-- **Smaller follow-ups:** Relay sends the git diff since your session started instead of whole files.
+- **Smaller follow-ups:** Relay sends what changed since your session started instead of the whole repository.
 - **Token guardrails:** local token estimates, with a warning, a confirmation step, and a hard limit.
 - **Session memory:** long history can be compacted into a short, structured summary.
 - **Agent support:** a read-only MCP server lets agents request the same context directly.
@@ -133,8 +133,8 @@ pnpm run bench
 
 ## Known limitations
 
-- **New files are not included until git knows about them.** Run `git add <file>` first.
-- **The MCP server omits very large diffs** (over about 1 MB) and reports no changes. `relay ask` summarizes them instead.
+- **Large changes are summarized.** Above about 8,000 tokens, prompts list the changed files and line counts instead of the full diff. Use `relay ask --diff-mode full` to send everything.
+- **Some new files are named but not included**, such as likely secrets, binaries, and files over 256 KB. See [`relay diff`](docs/COMMANDS.md) for the rules. Files git already tracks are not filtered this way.
 - **Session history stores your prompts, not the model's replies**, which limits what `relay gc run` can summarize.
 
 ## Documentation

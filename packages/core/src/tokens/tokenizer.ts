@@ -64,6 +64,26 @@ function resolveClaudeFactor(opts: TokenEstimateOptions): number {
   return CLAUDE_TOKEN_CORRECTION_FACTOR;
 }
 
+// The encoder slows down quadratically on unbroken runs of one character class
+// (minified data, long separators), so those runs are counted in slices.
+const RUN_SLICE = 50;
+const LONG_RUN = /\p{L}{501,}|\s{501,}|[^\s\p{L}\p{N}]{501,}/gu;
+
+function countTokens(enc: ReturnType<typeof getEncoding>, text: string): number {
+  // Empty special-token lists: text such as "<|endoftext|>" is counted as plain
+  // text. By default the encoder throws on it.
+  const count = (part: string) => (part ? enc.encode(part, [], []).length : 0);
+
+  let total = 0;
+  let last = 0;
+  for (const match of text.matchAll(LONG_RUN)) {
+    total += count(text.slice(last, match.index));
+    for (let i = 0; i < match[0].length; i += RUN_SLICE) total += count(match[0].slice(i, i + RUN_SLICE));
+    last = match.index + match[0].length;
+  }
+  return total + count(text.slice(last));
+}
+
 export function estimateTokens(text: string, opts: TokenEstimateOptions = {}): TokenEstimate {
   const provider = (opts.provider ?? "").toLowerCase();
   const model = (opts.model ?? "").toLowerCase();
@@ -90,7 +110,7 @@ export function estimateTokens(text: string, opts: TokenEstimateOptions = {}): T
   if (!enc) {
     result = { tokens: Math.ceil(text.length / 4), tokenizer: "char_div_4_fallback" };
   } else {
-    const baseTokens = enc.encode(text).length;
+    const baseTokens = countTokens(enc, text);
     // Claude (native Anthropic, or a Claude model routed through Copilot) is
     // estimated from the base encoding with an empirical correction factor.
     if (claudeRequested && factor !== 1) {

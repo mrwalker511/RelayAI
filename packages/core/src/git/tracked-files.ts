@@ -1,11 +1,12 @@
 import { execFileSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { GIT_MAX_BUFFER } from "./diff.js";
 
 const execFileP = promisify(execFile);
 
 export function listTrackedFiles(cwd = process.cwd()): string[] {
   try {
-    const output = execFileSync("git", ["ls-files"], { cwd, encoding: "utf8" });
+    const output = execFileSync("git", ["ls-files"], { cwd, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
     return output.split("\n").map((line) => line.trim()).filter(Boolean);
   } catch (err) {
     process.stderr.write(`[relay] Warning: could not list git tracked files: ${(err as Error).message}\n`);
@@ -47,7 +48,7 @@ export function buildPrioritizedFileIndex(
 
 export async function listTrackedFilesAsync(cwd = process.cwd()): Promise<string[]> {
   try {
-    const { stdout } = await execFileP("git", ["ls-files"], { cwd, encoding: "utf8" });
+    const { stdout } = await execFileP("git", ["ls-files"], { cwd, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
     return (stdout as string).split("\n").map((line) => line.trim()).filter(Boolean);
   } catch (err) {
     process.stderr.write(`[relay] Warning: could not list git tracked files: ${(err as Error).message}\n`);

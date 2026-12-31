@@ -149,3 +149,46 @@ test("summarizeContextHealth returns ok for a valid initialized workspace", () =
   assert.equal(health.findings.find(f => f.id === "config")?.status, "ok");
   assert.equal(health.findings.find(f => f.id === "token_budget")?.status, "ok");
 });
+
+function commitAll(cwd: string): void {
+  const identity = ["-c", "user.email=relay@example.test", "-c", "user.name=Relay Test", "-c", "commit.gpgsign=false"];
+  const result = spawnSync("git", [...identity, "commit", "-am", "init"], { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test("readRelayWorkspace reports diffs larger than 1 MB", () => {
+  const cwd = tempGitWorkspace();
+  commitAll(cwd);
+  const lines = Array.from({ length: 40_000 }, (_, i) => `export const value${i} = ${i};`);
+  writeFileSync(join(cwd, "src", "app.ts"), lines.join("\n"));
+
+  const snapshot = readRelayWorkspace({ cwd });
+
+  assert.ok(snapshot.git.diff.length > 1024 * 1024);
+  assert.equal(snapshot.git.diff_present, true);
+  assert.equal(snapshot.git.error, null);
+  assert.match(snapshot.zones.dynamicInput, /\[modified\] src\/app\.ts/);
+});
+
+test("readRelayWorkspace includes new untracked files", () => {
+  const cwd = tempGitWorkspace();
+  commitAll(cwd);
+  writeFileSync(join(cwd, "src", "new.ts"), "export const brandNew = true;\n");
+
+  assert.match(readRelayWorkspace({ cwd }).zones.dynamicInput, /\+export const brandNew = true;/);
+});
+
+test("a diff that cannot be read is reported instead of looking like no changes", () => {
+  const cwd = tempGitWorkspace();
+  commitAll(cwd);
+  mkdirSync(join(cwd, ".relay"));
+  writeFileSync(join(cwd, ".relay", "session.json"), JSON.stringify({ base_git_sha: "missing-sha" }));
+
+  const snapshot = readRelayWorkspace({ cwd });
+
+  assert.match(snapshot.git.error ?? "", /Unable to read git diff/);
+  assert.match(snapshot.zones.dynamicInput, /Unable to read git diff/);
+  const finding = summarizeContextHealth(snapshot).findings.find((f) => f.id === "git_delta");
+  assert.equal(finding?.status, "warning");
+  assert.match(finding?.message ?? "", /Unable to read git diff/);
+});

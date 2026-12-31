@@ -202,7 +202,7 @@ Returns a structured overview of the current Relay workspace state without assem
 | Field | Value |
 |-------|-------|
 | **Input** | None |
-| **Returns** | JSON object with `cwd`, `relay_dir`, `config` (valid/path/error), `session` (id, base_git_sha, prefix_hash, created_at, tracked_path_count), `prefix`, `state` (semantic_state_path, exists, valid_json, parsed), `files` (tracked/included counts, included paths), `zones` (token counts per zone), `budget` (tokens, status, limits), `git` (base_ref, diff_present, diff_tokens) |
+| **Returns** | JSON object with `cwd`, `relay_dir`, `config` (valid/path/error), `session` (id, base_git_sha, prefix_hash, created_at, tracked_path_count), `prefix`, `state` (semantic_state_path, exists, valid_json, parsed), `files` (tracked/included counts, included paths), `zones` (token counts per zone), `budget` (tokens, status, limits), `git` (base_ref, diff_present, diff_tokens, error) |
 | **When to use** | Light context checks before deciding whether to call `get_prompt_payload`. Useful for health dashboards, debugging, or when you need metadata without the full payload. |
 | **Notes** | Cheaper than `get_prompt_payload` because it does not assemble zone content. |
 
@@ -210,12 +210,12 @@ Returns a structured overview of the current Relay workspace state without assem
 
 ### `get_git_delta`
 
-Returns the git diff since the Relay session base SHA.
+Returns the git diff since the Relay session base SHA, including new files that have not been added to git yet. See [`relay diff`](COMMANDS.md) for what is left out.
 
 | Field | Value |
 |-------|-------|
 | **Input** | `max_chars` (integer, optional) — maximum diff characters to return. Defaults to 120,000; capped at 500,000. |
-| **Returns** | JSON object with `base_ref` (SHA), `diff` (string), `diff_tokens` (estimate), `truncated` (boolean), `original_chars`, `returned_chars` |
+| **Returns** | JSON object with `base_ref` (SHA), `diff` (string), `diff_tokens` (estimate), `error` (why the diff could not be read, or null), `truncated` (boolean), `original_chars`, `returned_chars` |
 | **When to use** | When you need the raw diff for custom analysis, code review prompts, or change summaries without the full Relay payload overhead. |
 | **Notes** | The diff covers all changes since `relay session start`. To reset the base, run `relay session start` in the CLI. |
 

@@ -1160,3 +1160,15 @@ test("the dashboard and relay ask use the same limits from RELAY_BASE_CONFIG", {
     else process.env["RELAY_BASE_CONFIG"] = previous;
   }
 });
+
+test("a provider that cannot start is still logged, with the reason", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
+  const { cwd } = runRelay(["init"], tempGitWorkspace());
+  const configPath = join(cwd, ".relay", "config.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8")) as { provider: Record<string, unknown> };
+  config.provider.commands = { missing: ["relay-no-such-command"] };
+  writeFileSync(configPath, JSON.stringify(config));
+  assert.notEqual(runRelay(["ask", "hello", "--provider", "missing"], cwd).result.status, 0);
+  const event = JSON.parse(readFileSync(join(cwd, ".relay", "audit.log"), "utf8").trim().split("\n").at(-1) ?? "{}") as Record<string, unknown>;
+  assert.equal(event.provider_failure, "command_not_found");
+  assert.equal(event.provider_exit_code, 1);
+});

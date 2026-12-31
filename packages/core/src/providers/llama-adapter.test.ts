@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import type { Readable } from "node:stream";
 import { DEFAULT_RELAY_CONFIG } from "../config/relay-config.js";
+import { ADAPTER_EXIT_CODES } from "./failures.js";
 import { createShellProvider } from "./shell-provider.js";
 import { parseProviderUsage } from "./usage-parser.js";
 
@@ -107,16 +108,16 @@ test("llama.cpp provider exits cleanly when its reader leaves early, and still r
 });
 
 test("llama.cpp provider explains server failures and exits non-zero", async () => {
-  const cases: Array<[(res: ServerResponse) => void, RegExp]> = [
-    [(res) => res.writeHead(400).end(JSON.stringify({ error: { message: "request exceeds the available context size" } })), /returned 400: request exceeds/],
-    [(res) => res.end(delta({ content: "part" }) + sse({ error: { message: "out of memory" } })), /failed: out of memory/],
-    [(res) => res.end(delta({ content: "part" })), /before finishing/],
-    [(res) => res.end(delta({ reasoning_content: "hmm" }) + delta({}, "stop")), /reasoning but no answer/],
+  const cases: Array<[(res: ServerResponse) => void, RegExp, keyof typeof ADAPTER_EXIT_CODES]> = [
+    [(res) => res.writeHead(400).end(JSON.stringify({ error: { message: "request exceeds the available context size" } })), /returned 400: request exceeds/, "context_too_large"],
+    [(res) => res.end(delta({ content: "part" }) + sse({ error: { message: "out of memory" } })), /failed: out of memory/, "server_error"],
+    [(res) => res.end(delta({ content: "part" })), /before finishing/, "incomplete_answer"],
+    [(res) => res.end(delta({ reasoning_content: "hmm" }) + delta({}, "stop")), /reasoning but no answer/, "empty_answer"],
   ];
-  for (const [respond, expected] of cases) {
+  for (const [respond, expected, failure] of cases) {
     await withServer(respond, async (url) => {
       const { code, stderr } = await runAdapter(url, "x");
-      assert.equal(code, 1);
+      assert.equal(code, ADAPTER_EXIT_CODES[failure]);
       assert.match(stderr, expected);
     });
   }
@@ -134,6 +135,19 @@ test("llama.cpp provider says how to start the server when it is not running", a
   let closedUrl = "";
   await withServer((res) => res.end(), async (url) => { closedUrl = url; });
   const { code, stderr } = await runAdapter(closedUrl, "x");
-  assert.equal(code, 1);
+  assert.equal(code, ADAPTER_EXIT_CODES.unreachable);
   assert.match(stderr, /Could not reach llama-server .*ECONNREFUSED.*Start it with/);
+});
+
+test("a llama.cpp failure reaches the caller as a reason and exit code 1", async () => {
+  const previous = process.env.LLAMA_API_URL;
+  process.env.LLAMA_API_URL = "http://127.0.0.1:1";
+  try {
+    assert.deepEqual(await createShellProvider("llama.cpp", DEFAULT_RELAY_CONFIG).sendPrompt("x"), {
+      exitCode: 1, failure: "unreachable", capturedOutput: undefined
+    });
+  } finally {
+    if (previous === undefined) delete process.env.LLAMA_API_URL;
+    else process.env.LLAMA_API_URL = previous;
+  }
 });

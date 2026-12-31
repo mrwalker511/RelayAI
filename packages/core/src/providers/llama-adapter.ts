@@ -8,8 +8,17 @@
  * LLAMA_MODEL (both optional).
  */
 import { writeSync } from "node:fs";
+import { ADAPTER_EXIT_CODES } from "./failures.js";
 
 const USAGE_FD = 3;
+
+class AdapterError extends Error {
+  constructor(message: string, readonly failure: keyof typeof ADAPTER_EXIT_CODES) {
+    super(message);
+  }
+}
+
+const TOO_LARGE = /exceeds?\b.*\bcontext|context (size|window|length)/i;
 
 interface StreamEvent {
   error?: { message?: string };
@@ -68,9 +77,10 @@ async function connect(url: string, payload: string): Promise<Response> {
     });
   } catch (error) {
     const { message, cause } = error as Error & { cause?: { code?: string; message?: string } };
-    throw new Error(
+    throw new AdapterError(
       `Could not reach llama-server at ${url} (${cause?.code ?? cause?.message ?? message}). ` +
-      "Start it with `llama-server -m <model.gguf>`, or set LLAMA_API_URL."
+      "Start it with `llama-server -m <model.gguf>`, or set LLAMA_API_URL.",
+      "unreachable"
     );
   }
 }
@@ -95,7 +105,10 @@ async function main(): Promise<void> {
     } catch {
       // Not JSON; show the raw body.
     }
-    throw new Error(`llama-server returned ${response.status}: ${detail.slice(0, 500)}`);
+    throw new AdapterError(
+      `llama-server returned ${response.status}: ${detail.slice(0, 500)}`,
+      TOO_LARGE.test(detail) ? "context_too_large" : "server_error"
+    );
   }
 
   let content = "";
@@ -104,7 +117,10 @@ async function main(): Promise<void> {
   let usage: StreamEvent["usage"];
   let timings: StreamEvent["timings"];
   for await (const event of readEvents(response.body)) {
-    if (event.error) throw new Error(`llama-server failed: ${event.error.message ?? "unknown error"}`);
+    if (event.error) {
+      const detail = event.error.message ?? "unknown error";
+      throw new AdapterError(`llama-server failed: ${detail}`, TOO_LARGE.test(detail) ? "context_too_large" : "server_error");
+    }
     const choice = event.choices?.[0];
     const text = choice?.delta?.content ?? "";
     if (text) process.stdout.write(text);
@@ -129,17 +145,20 @@ async function main(): Promise<void> {
     }));
   }
 
-  if (!finishReason) throw new Error("llama-server closed the connection before finishing its answer.");
+  if (!finishReason) throw new AdapterError("llama-server closed the connection before finishing its answer.", "incomplete_answer");
   if (finishReason === "length") {
     process.stderr.write("[relay] Warning: the answer was cut off by the server's context or output limit.\n");
   }
   if (!content) {
-    throw new Error(`llama-server returned ${sawReasoning ? "reasoning but no answer" : "an empty answer"}.`);
+    throw new AdapterError(`llama-server returned ${sawReasoning ? "reasoning but no answer" : "an empty answer"}.`, "empty_answer");
   }
 }
 
-main().catch((error: Error) => {
+main().catch((error: Error & { cause?: { code?: string } }) => {
   process.stderr.write(`[relay] ${error.message}\n`);
   // Not process.exit(): that could cut off output still being written.
-  process.exitCode = 1;
+  // A dropped connection surfaces here as a plain TypeError from the stream.
+  process.exitCode = error instanceof AdapterError
+    ? ADAPTER_EXIT_CODES[error.failure]
+    : error.cause?.code ? ADAPTER_EXIT_CODES.incomplete_answer : 1;
 });

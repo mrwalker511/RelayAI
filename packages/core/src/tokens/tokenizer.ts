@@ -29,6 +29,9 @@ export const CLAUDE_TOKEN_CORRECTION_FACTOR = 1.15;
 
 const _encoders = new Map<EncodingName, ReturnType<typeof getEncoding> | null>();
 const _tokenCache = new Map<string, Map<string, TokenEstimate>>();
+/** Bounds the cache for long-running processes (dashboard, MCP server), where every edit is a new text. */
+const MAX_CACHED_CHARS = 8_000_000;
+let _cachedChars = 0;
 
 function getEncoder(name: EncodingName): ReturnType<typeof getEncoding> | null {
   if (!_encoders.has(name)) {
@@ -96,6 +99,10 @@ export function estimateTokens(text: string, opts: TokenEstimateOptions = {}): T
   // Cache lookup — keyed by encoding+factor in outer map, text in inner map.
   // Avoids re-encoding the same large text (e.g. git diffs) within a single invocation.
   const outerKey = `${encodingName}:${factor}`;
+  if (_cachedChars > MAX_CACHED_CHARS) {
+    _tokenCache.clear();
+    _cachedChars = 0;
+  }
   let innerCache = _tokenCache.get(outerKey);
   if (!innerCache) {
     innerCache = new Map();
@@ -121,5 +128,6 @@ export function estimateTokens(text: string, opts: TokenEstimateOptions = {}): T
   }
 
   innerCache.set(text, result);
+  _cachedChars += text.length;
   return result;
 }

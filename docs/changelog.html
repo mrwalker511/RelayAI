@@ -299,6 +299,7 @@
 <li><code>relay dashboard --agent-logs</code> shows recent Claude Code and Codex conversations from the project folder, with measured tokens and tool calls</li>
 <li><code>recording</code> setting: keeps the question, answer, and full prompt of recent <code>relay ask</code> calls for the dashboard. Off by default</li>
 <li>The dashboard groups its list by session, with calls, failures, tokens, and cache reuse for each</li>
+<li><code>relay ask --measure</code> with <code>llama.cpp</code> records the time spent reading the prompt and writing the answer. <code>relay savings</code> shows the split and estimates the time saved by reuse; the dashboard shows it per call</li>
 <li><code>relay dashboard</code>: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it, how it compares with the last successful call, and a <strong>Copy for Claude</strong> button</li>
 <li>Failed provider calls are logged with a fixed reason code, including calls that never started or timed out, which were previously missing from the audit log</li>
 <li>Prefix drift warnings name the part that changed, such as <code>trunk.md</code>, and health findings include a suggested fix</li>

@@ -190,8 +190,8 @@ relay ask "Review my current changes" --provider llama.cpp
 
 Notes:
 
-- Answers stream as they are generated. With `--measure`, Relay prints one JSON object with the answer and token usage instead.
-- llama.cpp reuses its work on the unchanged start of a prompt, so Relay's stable zones make repeat calls faster. Measured usage reports those tokens as cached.
+- Answers stream as they are generated. `--measure` still prints the plain answer, and records token usage plus the time spent reading the prompt and writing the answer. `relay savings` shows that split.
+- llama.cpp reuses its work on the unchanged start of a prompt, so Relay's stable zones cut the reading time of repeat calls. Writing the answer takes just as long, so short prompts with long answers gain little. Measured usage reports those tokens as cached.
 - `relay ask` stops after 5 minutes. On a slow machine, use a smaller model or a shorter context.
 - `relay doctor` does not check whether the server is running. `relay ask` tells you if it cannot connect.
 

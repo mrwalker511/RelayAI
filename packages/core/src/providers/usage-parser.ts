@@ -3,6 +3,10 @@ export interface ProviderUsage {
   cachedInputTokens?: number;
   cacheCreationTokens?: number;
   outputTokens?: number;
+  /** Time spent reading the uncached prompt. Only llama.cpp reports it. */
+  promptMs?: number;
+  /** Time spent writing the answer. Only llama.cpp reports it. */
+  outputMs?: number;
 }
 
 function num(value: unknown): number | undefined {
@@ -55,6 +59,10 @@ function readUsage(usage: Record<string, unknown>): ProviderUsage | null {
     const reasoning = num(usage.reasoning_output_tokens);
     result.inputTokens = Math.max(0, totalInput - cached);
     result.cachedInputTokens = cached;
+    const promptMs = num(usage.prompt_ms);
+    const outputMs = num(usage.output_ms);
+    if (promptMs !== undefined) result.promptMs = promptMs;
+    if (outputMs !== undefined) result.outputMs = outputMs;
     // Codex has no cache-creation concept.
     if (reasoning !== undefined) result.outputTokens = (output ?? 0) + reasoning;
     else if (output !== undefined) result.outputTokens = output;

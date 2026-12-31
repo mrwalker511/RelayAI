@@ -63,10 +63,11 @@ Manually record measured provider token usage (for providers whose CLI doesn't e
 
 ## `relay savings`
 
-Reports prompt-cache savings from the audit log in two clearly-labeled sections:
+Reports prompt-cache savings from the audit log in clearly-labeled sections:
 
 - **MEASURED** — actual cost vs a no-cache baseline, computed from recorded provider/manual usage (includes the cache-creation surcharge and output). A single first/cache-creating call can show negative savings; the session aggregate is the honest figure.
 - **PROJECTED FROM HISTORY** — the **measured** prefix-stability rate (fraction of repeat calls whose cacheable prefix was unchanged) fed into the zone estimator. A projection, not a measurement.
+- **TIME IN THE MODEL** (only for `llama.cpp` calls made with `--measure`): the average time spent reading the prompt and writing the answer. Reuse only shortens reading. The time saved is an **estimate**: reused tokens at the reading speed measured on calls with at least 100 new tokens.
 
 **Options:** `--input-cost-per-million <n>`, `--cached-input-cost-per-million <n>`, `--cache-creation-cost-per-million <n>` (default: input × 1.25), `--output-cost-per-million <n>` (default: 0), `--session <id>`, `--json`.
 

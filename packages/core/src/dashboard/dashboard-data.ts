@@ -2,9 +2,15 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readAuditLog } from "../audit/audit-log.js";
 import type { AuditEvent } from "../audit/audit-log.js";
-import { readAuditSettings } from "../audit/mcp-call.js";
-import { computeMeasuredSavings, measuredCacheHitRate, summarizePrefixStability } from "../audit/savings.js";
-import { resolveTokenBudget } from "../config/relay-config.js";
+import {
+  computeMeasuredSavings,
+  DEFAULT_CACHED_PRICE_RATIO,
+  inputTokenSum,
+  isUsageEvent,
+  measuredCacheHitRate,
+  summarizePrefixStability
+} from "../audit/savings.js";
+import { loadRelayConfig } from "../config/load-config.js";
 import { readRelayWorkspace, summarizeContextHealth } from "../workspace-context.js";
 import type { RelayWorkspaceSnapshot } from "../workspace-context.js";
 
@@ -12,8 +18,6 @@ const CONTEXT_REFRESH_MS = 10_000;
 const ANOMALY_WINDOW_MS = 10 * 60_000;
 const TREND_CALLS = 20;
 const ACTIVITY_ROWS = 8;
-/** Cache reads as a share of the input price, the same default `relay savings` uses. */
-const CACHED_PRICE_RATIO = 0.1;
 
 export type StatusLevel = "healthy" | "warning" | "problem";
 
@@ -64,9 +68,6 @@ function isEvent(value: unknown): value is AuditEvent {
   return typeof e === "object" && e !== null && typeof e.event === "string" && typeof e.ts === "string";
 }
 
-const hasUsage = (e: AuditEvent): boolean =>
-  (e.event === "ask" || e.event === "usage") && e.usage_source !== undefined && finite(e.usage_input_tokens) !== undefined;
-
 const askFailed = (e: AuditEvent): boolean => (finite(e.provider_exit_code) ?? 0) !== 0;
 
 /** `Array.prototype.findLast` is newer than the ES2022 library this package targets. */
@@ -77,11 +78,8 @@ function findLast(events: AuditEvent[], match: (e: AuditEvent) => boolean): Audi
   return undefined;
 }
 
-function promptTokens(e: AuditEvent): number {
-  return (finite(e.usage_input_tokens) ?? 0)
-    + (finite(e.usage_cached_input_tokens) ?? 0)
-    + (finite(e.usage_cache_creation_tokens) ?? 0);
-}
+const promptTokens = (e: AuditEvent): number =>
+  inputTokenSum(e.usage_input_tokens, e.usage_cached_input_tokens, e.usage_cache_creation_tokens);
 
 function describeEvent(e: AuditEvent): { result: string; failed: boolean } {
   const parts: string[] = [];
@@ -94,7 +92,7 @@ function describeEvent(e: AuditEvent): { result: string; failed: boolean } {
       if (e.route === "dry-run") parts.push("dry run");
       if (failed) parts.push(`failed (exit ${finite(e.provider_exit_code)})`);
       if (ms !== undefined) parts.push(seconds(ms));
-      if (hasUsage(e)) {
+      if (isUsageEvent(e)) {
         parts.push(`measured: ${count(promptTokens(e))} in, ${count(finite(e.usage_cached_input_tokens) ?? 0)} reused`);
       } else if (finite(e.budget_tokens) !== undefined) {
         parts.push(`estimated: ${count(finite(e.budget_tokens)!)} tokens`);
@@ -107,7 +105,7 @@ function describeEvent(e: AuditEvent): { result: string; failed: boolean } {
       if (ms !== undefined) parts.push(seconds(ms));
       break;
     case "usage":
-      if (hasUsage(e)) {
+      if (isUsageEvent(e)) {
         parts.push(`measured, entered by hand: ${count(promptTokens(e))} in, ${count(finite(e.usage_cached_input_tokens) ?? 0)} reused`);
       }
       break;
@@ -133,29 +131,6 @@ interface Workspace {
   auditEnabled: boolean;
 }
 
-/** One plain sentence per health finding. Raw error text is not used: it can quote file contents. */
-function healthSentence(id: string, status: string, snapshot: RelayWorkspaceSnapshot, hardLimit: number, warningLimit: number): string {
-  switch (id) {
-    case "config": return ".relay/config.json is invalid, so Relay is using default settings.";
-    case "session": return status === "error"
-      ? ".relay/session.json cannot be read, so run relay session start."
-      : "No Relay session is active, so run relay session start.";
-    case "semantic_state": return status === "error"
-      ? "The saved memory file is not valid JSON, so run relay gc restore."
-      : "There is no saved memory file, so Relay is using empty memory.";
-    case "prefix": return "The stable part of the prompt has changed since the session started.";
-    case "token_budget": return status === "error"
-      ? `The context is over the hard limit of ${count(hardLimit)} tokens, so run relay gc run.`
-      : `The context is over the warning limit of ${count(warningLimit)} tokens.`;
-    case "git_delta": return snapshot.git.error
-      ? "Relay could not read the git diff."
-      : "The git diff since the session started is very large.";
-    default: return "A context health check needs attention.";
-  }
-}
-
-const HEALTH_ORDER = ["config", "token_budget", "git_delta", "session", "prefix", "semantic_state"];
-
 function buildStatus(events: AuditEvent[], workspace: Workspace, logError: boolean, now: number): DashboardData["status"] {
   const problems: string[] = [];
   const warnings: string[] = [];
@@ -174,13 +149,8 @@ function buildStatus(events: AuditEvent[], workspace: Workspace, logError: boole
   } else if (!snapshot) {
     problems.push("Relay could not read the project context. Run relay doctor.");
   } else {
-    const limits = resolveTokenBudget(snapshot.config.value);
-    const findings = summarizeContextHealth(snapshot).findings
-      .filter((f) => f.status !== "ok")
-      .sort((a, b) => HEALTH_ORDER.indexOf(a.id) - HEALTH_ORDER.indexOf(b.id));
-    for (const f of findings) {
-      (f.status === "error" ? problems : warnings)
-        .push(healthSentence(f.id, f.status, snapshot, limits.hardLimit, limits.warningLimit));
+    for (const f of summarizeContextHealth(snapshot).findings) {
+      if (f.status !== "ok") (f.status === "error" ? problems : warnings).push(f.summary);
     }
   }
 
@@ -207,11 +177,11 @@ export function buildDashboardData(
   const price = options.inputCostPerMillion;
   const pricing = {
     inputCostPerMillion: price ?? 0,
-    cachedInputCostPerMillion: (price ?? 0) * CACHED_PRICE_RATIO
+    cachedInputCostPerMillion: (price ?? 0) * DEFAULT_CACHED_PRICE_RATIO
   };
   const asks = events.filter((e) => e.event === "ask");
 
-  const withUsage = events.filter(hasUsage);
+  const withUsage = events.filter(isUsageEvent);
   const totals = computeMeasuredSavings(withUsage, pricing);
   const overallShare = measuredCacheHitRate(totals);
   const last = withUsage.at(-1);
@@ -234,13 +204,13 @@ export function buildDashboardData(
   const { snapshot } = workspace;
   let context: DashboardData["context"] = null;
   if (snapshot) {
-    const limits = resolveTokenBudget(snapshot.config.value);
+    const { warning_limit, confirmation_threshold, hard_limit, status } = snapshot.budget;
     const { static_block, state_layer, dynamic_input, total } = snapshot.zone_tokens;
     context = {
       zones: { static_block, state_layer, dynamic_input },
       total,
-      limits: { warning: limits.warningLimit, confirm: limits.requireConfirmationAbove, hard: limits.hardLimit },
-      budget_status: snapshot.budget.status
+      limits: { warning: warning_limit, confirm: confirmation_threshold, hard: hard_limit },
+      budget_status: status
     };
   }
 
@@ -309,7 +279,8 @@ export function createDashboardSource(options: DashboardOptions): () => Dashboar
     let auditEnabled = true;
     let snapshot: RelayWorkspaceSnapshot | null = null;
     if (initialized) {
-      try { auditEnabled = readAuditSettings(relayDir).enabled; } catch { /* reported by the config health check */ }
+      // An invalid config loads as the defaults and is reported by the config health check.
+      auditEnabled = loadRelayConfig(relayDir).value.audit.enabled;
       try { snapshot = readWorkspace({ cwd }); } catch { /* reported as a problem */ }
     }
     return { snapshot, initialized, auditEnabled };

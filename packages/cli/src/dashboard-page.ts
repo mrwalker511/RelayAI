@@ -1,6 +1,8 @@
 // The page is a TypeScript module because the npm package ships only .js and .d.ts files.
 // Values from the server are written with textContent, never as HTML.
 
+import { DEFAULT_CACHED_PRICE_RATIO } from "@relay-cache/core";
+
 const DASHBOARD_STYLE = `
 :root {
   color-scheme: dark;
@@ -55,6 +57,8 @@ body.stale section:not(#status) { opacity: .45; }
 @media (max-width: 1100px) { main { grid-template-columns: 1fr; grid-template-rows: none; height: auto; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 `;
+
+const CACHED_PERCENT = Math.round(DEFAULT_CACHED_PRICE_RATIO * 100);
 
 export const DASHBOARD_SCRIPT = `
 "use strict";
@@ -197,7 +201,7 @@ function renderSavings(savings, price) {
     const money = el("div", undefined, "money");
     money.append(
       el("p", (saved < 0 ? "-$" : "$") + Math.abs(saved).toFixed(4) + " saved"),
-      el("p", "estimated at $" + price + " per million tokens (cached at 10%)", "sub"));
+      el("p", "estimated at $" + price + " per million tokens (cached at ${CACHED_PERCENT}%)", "sub"));
     nodes.push(money);
   }
   body.replaceChildren(...nodes);

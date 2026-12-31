@@ -1,37 +1,21 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { appendAuditEvent } from "./audit-log.js";
-import { RelayConfigSchema } from "../config/relay-config.js";
-import type { RelayConfig } from "../config/relay-config.js";
+import { loadRelayConfig } from "../config/load-config.js";
 import { readOptional } from "../utils/fs.js";
-import { deepMerge } from "../utils/merge.js";
-
-/**
- * Audit settings as the CLI would see them (RELAY_BASE_CONFIG, then local config).
- * Throws when a config file cannot be parsed, because it may be the one that turns auditing off.
- */
-export function readAuditSettings(relayDir: string): RelayConfig["audit"] {
-  const read = (path: string | undefined): Record<string, unknown> => {
-    const text = path ? readOptional(path, "") : "";
-    return text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  };
-  const merged = deepMerge(read(process.env["RELAY_BASE_CONFIG"]), read(join(relayDir, "config.json")));
-  return RelayConfigSchema.parse(merged).audit;
-}
 
 export interface McpCallRecord {
   tool: string;
   ok: boolean;
   durationMs: number;
-  /** Omit when the call failed before the session was read. */
-  sessionId?: string | null;
+  /** As read from session.json; omit when the call failed before the session was read. */
+  sessionId?: unknown;
   zoneTokens?: { static_block: number; state_layer: number; dynamic_input: number };
 }
 
-function readSessionId(relayDir: string): string | null {
+function readSessionId(relayDir: string): unknown {
   try {
-    const id = (JSON.parse(readOptional(join(relayDir, "session.json"), "{}")) as { session_id?: unknown }).session_id;
-    return typeof id === "string" ? id : null;
+    return (JSON.parse(readOptional(join(relayDir, "session.json"), "{}")) as { session_id?: unknown }).session_id;
   } catch {
     return null;
   }
@@ -45,13 +29,20 @@ export function recordMcpCall(cwd: string, call: McpCallRecord): void {
   try {
     const relayDir = join(cwd, ".relay");
     if (!existsSync(relayDir)) return;
-    const audit = readAuditSettings(relayDir);
+    const config = loadRelayConfig(relayDir);
+    // A config that cannot be loaded may be the one that turns auditing off, so log nothing.
+    if (!config.valid) {
+      process.stderr.write(`[relay-mcp] audit log skipped: ${config.error}\n`);
+      return;
+    }
+    const { audit } = config.value;
     if (!audit.enabled) return;
+    const sessionId = call.sessionId === undefined ? readSessionId(relayDir) : call.sessionId;
     appendAuditEvent(
       join(relayDir, "audit.log"),
       {
         event: "mcp_call",
-        session_id: call.sessionId !== undefined ? call.sessionId : readSessionId(relayDir),
+        session_id: typeof sessionId === "string" ? sessionId : null,
         tool: call.tool,
         duration_ms: Math.round(call.durationMs),
         ok: call.ok,

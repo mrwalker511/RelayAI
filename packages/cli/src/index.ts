@@ -10,6 +10,7 @@ import { BASH_COMPLETION, ZSH_COMPLETION, FISH_COMPLETION, installHint } from ".
 import {
   DEFAULT_RELAY_CONFIG,
   loadRelayConfig,
+  DEFAULT_CACHED_PRICE_RATIO,
   buildPromptPayload,
   buildStaticBlock,
   buildDynamicInput,
@@ -1157,7 +1158,7 @@ program.command("savings")
     const events = readAuditLog(auditLogPath);
     const stability = summarizePrefixStability(events, opts.session);
     const pricingDefined = opts.inputCostPerMillion !== undefined;
-    const cachedInputCostPerMillion = opts.cachedInputCostPerMillion ?? (opts.inputCostPerMillion ?? 0) * 0.1;
+    const cachedInputCostPerMillion = opts.cachedInputCostPerMillion ?? (opts.inputCostPerMillion ?? 0) * DEFAULT_CACHED_PRICE_RATIO;
     const measured = pricingDefined ? computeMeasuredSavings(events, {
       inputCostPerMillion: opts.inputCostPerMillion!,
       cachedInputCostPerMillion,

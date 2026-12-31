@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readRelayWorkspace } from "@relay-cache/core";
+import { createDashboardSource, readRelayWorkspace } from "@relay-cache/core";
 import { createRelayMcpServer } from "./mcp-server.js";
 
 const distDir = dirname(fileURLToPath(import.meta.url));
@@ -1084,3 +1084,23 @@ for (const hierarchical of [false, true]) {
     assert.equal(readRelayWorkspace({ cwd }).prefix.current_hash, baseline);
   });
 }
+
+test("the dashboard and relay ask use the same limits from RELAY_BASE_CONFIG", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
+  const cwd = tempGitWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+  const basePath = join(tempWorkspace(), "base.json");
+  writeFileSync(basePath, JSON.stringify({ tokens: { warningLimit: 1, requireConfirmationAbove: 2, hardLimit: 3 } }));
+  const previous = process.env["RELAY_BASE_CONFIG"];
+  process.env["RELAY_BASE_CONFIG"] = basePath;
+  try {
+    const { result } = runRelay(["ask", "hello"], cwd);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /exceeds hard limit of 3 tokens/);
+    const data = createDashboardSource({ cwd })();
+    assert.deepEqual(data.context?.limits, { warning: 1, confirm: 2, hard: 3 });
+    assert.equal(data.context?.budget_status, "blocked");
+  } finally {
+    if (previous === undefined) delete process.env["RELAY_BASE_CONFIG"];
+    else process.env["RELAY_BASE_CONFIG"] = previous;
+  }
+});

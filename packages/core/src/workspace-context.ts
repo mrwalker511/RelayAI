@@ -313,41 +313,68 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
   };
 }
 
+export type HealthStatus = "ok" | "warning" | "error";
+
+export type HealthFindingId = "config" | "token_budget" | "git_delta" | "session" | "prefix" | "semantic_state";
+
+export interface HealthFinding {
+  id: HealthFindingId;
+  status: HealthStatus;
+  message: string;
+  /** Safe to show in a browser: never quotes raw error text, which can contain file contents. */
+  summary: string;
+}
+
+/** Findings come back in priority order, most important first. */
 export function summarizeContextHealth(snapshot: RelayWorkspaceSnapshot): {
-  status: "ok" | "warning" | "error";
-  findings: Array<{ id: string; status: "ok" | "warning" | "error"; message: string }>;
+  status: HealthStatus;
+  findings: HealthFinding[];
 } {
-  const findings: Array<{ id: string; status: "ok" | "warning" | "error"; message: string }> = [];
+  const { config, session, state, prefix, budget, git } = snapshot;
+  const finding = (id: HealthFindingId, status: HealthStatus, message: string, summary = message): HealthFinding =>
+    ({ id, status, message, summary });
+  const limit = (n: number): string => n.toLocaleString("en-US");
 
-  findings.push(snapshot.config.valid
-    ? { id: "config", status: "ok", message: ".relay/config.json is valid or defaults are in use." }
-    : { id: "config", status: "error", message: snapshot.config.error ?? ".relay/config.json is invalid." });
-  findings.push(snapshot.session.exists
-    ? snapshot.session.valid
-      ? { id: "session", status: "ok", message: "Relay session metadata is readable." }
-      : { id: "session", status: "error", message: snapshot.session.error ?? ".relay/session.json is invalid." }
-    : { id: "session", status: "warning", message: "No active Relay session found; git diff falls back to HEAD." });
-  findings.push(snapshot.state.exists && snapshot.state.valid_json
-    ? { id: "semantic_state", status: "ok", message: "Semantic state is readable." }
-    : snapshot.state.exists
-      ? { id: "semantic_state", status: "error", message: snapshot.state.error ?? "Semantic state is invalid JSON." }
-      : { id: "semantic_state", status: "warning", message: "No semantic state file found; empty state is used." });
-  findings.push(snapshot.prefix.matches_session === false
-    ? { id: "prefix", status: "warning", message: `Prefix drift detected: ${snapshot.prefix.drift_reasons.join(", ") || "prefix changed"}.` }
-    : { id: "prefix", status: "ok", message: "Prefix hash is stable for the available session metadata." });
-  findings.push(snapshot.budget.status === "blocked"
-    ? { id: "token_budget", status: "error", message: snapshot.budget.message }
-    : snapshot.budget.status === "warning" || snapshot.budget.status === "requires_confirmation"
-      ? { id: "token_budget", status: "warning", message: snapshot.budget.message }
-      : { id: "token_budget", status: "ok", message: snapshot.budget.message });
-  findings.push(snapshot.git.error
-    ? { id: "git_delta", status: "warning", message: snapshot.git.error }
-    : snapshot.git.diff_tokens > 20000
-    ? { id: "git_delta", status: "warning", message: `Git delta is large (${snapshot.git.diff_tokens.toLocaleString()} estimated tokens).` }
-    : { id: "git_delta", status: "ok", message: snapshot.git.diff_present ? "Git delta is present." : "No git delta is present." });
+  const findings: HealthFinding[] = [
+    config.valid
+      ? finding("config", "ok", ".relay/config.json is valid or defaults are in use.")
+      : finding("config", "error", config.error ?? ".relay/config.json is invalid.",
+        ".relay/config.json is invalid, so Relay is using default settings."),
+    budget.status === "blocked"
+      ? finding("token_budget", "error", budget.message,
+        `The context is over the hard limit of ${limit(budget.hard_limit)} tokens, so run relay gc run.`)
+      : budget.status === "warning" || budget.status === "requires_confirmation"
+        ? finding("token_budget", "warning", budget.message,
+          `The context is over the warning limit of ${limit(budget.warning_limit)} tokens.`)
+        : finding("token_budget", "ok", budget.message),
+    git.error
+      ? finding("git_delta", "warning", git.error, "Relay could not read the git diff.")
+      : git.diff_tokens > 20000
+        ? finding("git_delta", "warning", `Git delta is large (${git.diff_tokens.toLocaleString()} estimated tokens).`,
+          "The git diff since the session started is very large.")
+        : finding("git_delta", "ok", git.diff_present ? "Git delta is present." : "No git delta is present."),
+    !session.exists
+      ? finding("session", "warning", "No active Relay session found; git diff falls back to HEAD.",
+        "No Relay session is active, so run relay session start.")
+      : session.valid
+        ? finding("session", "ok", "Relay session metadata is readable.")
+        : finding("session", "error", session.error ?? ".relay/session.json is invalid.",
+          ".relay/session.json cannot be read, so run relay session start."),
+    prefix.matches_session === false
+      ? finding("prefix", "warning", `Prefix drift detected: ${prefix.drift_reasons.join(", ") || "prefix changed"}.`,
+        "The stable part of the prompt has changed since the session started.")
+      : finding("prefix", "ok", "Prefix hash is stable for the available session metadata."),
+    !state.exists
+      ? finding("semantic_state", "warning", "No semantic state file found; empty state is used.",
+        "There is no saved memory file, so Relay is using empty memory.")
+      : state.valid_json
+        ? finding("semantic_state", "ok", "Semantic state is readable.")
+        : finding("semantic_state", "error", state.error ?? "Semantic state is invalid JSON.",
+          "The saved memory file is not valid JSON, so run relay gc restore.")
+  ];
 
-  const status = findings.some((finding) => finding.status === "error")
+  const status = findings.some((f) => f.status === "error")
     ? "error"
-    : findings.some((finding) => finding.status === "warning") ? "warning" : "ok";
+    : findings.some((f) => f.status === "warning") ? "warning" : "ok";
   return { status, findings };
 }

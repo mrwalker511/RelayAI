@@ -8,7 +8,7 @@
 
 AI providers charge less for prompt text they have seen recently, but only when the start of the prompt is identical each time. This is called prompt caching. Relay builds your prompts so the stable parts always come first and the changing parts come last, which gives the cache the best chance to work.
 
-Relay is not a model or a coding agent. It prepares the context, then hands it to the tool you already use, such as Claude, Codex, or Ollama.
+Relay is not a model or a coding agent. It prepares the context, then hands it to the tool you already use, such as Claude, Codex, or a local model through llama.cpp.
 
 **What you get**
 
@@ -65,7 +65,7 @@ relay ask "Review my current changes"
 relay ask "Review my current changes" --provider claude
 ```
 
-Built-in providers are `claude`, `codex`, `openai`, `copilot`, `aider`, `llm`, and `local` (Ollama). To choose a default or add your own, see [provider setup](docs/PROVIDER_ADAPTERS.md).
+Built-in providers are `claude`, `codex`, `openai`, `copilot`, `aider`, `llm`, `llama.cpp` (a running `llama-server`), and `local` (Ollama). To choose a default or add your own, see [provider setup](docs/PROVIDER_ADAPTERS.md).
 
 ## How it works
 

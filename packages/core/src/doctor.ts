@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { RelayConfigSchema, type RelayConfig } from "./config/relay-config.js";
+import { createShellProvider, resolveProviderNameForTask } from "./providers/shell-provider.js";
 
 export type DoctorStatus = "ok" | "warning" | "error";
 
@@ -56,6 +57,15 @@ function commandExists(command: string): boolean {
     }
   }
   return false;
+}
+
+/** The executable a provider name resolves to, built-in or configured. */
+function providerExecutable(name: string, config: RelayConfig): string | undefined {
+  try {
+    return createShellProvider(name, config).command;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseConfig(configPath: string): { config?: RelayConfig; check: DoctorCheck } {
@@ -185,18 +195,18 @@ export function runRelayDoctor(cwd = process.cwd()): DoctorReport {
         });
 
     const defaultProvider = config.provider.default;
-    const providerCommand = config.provider.commands?.[defaultProvider];
-    checks.push(providerCommand?.[0] && commandExists(providerCommand[0])
+    const providerCommand = providerExecutable(defaultProvider, config);
+    checks.push(providerCommand && commandExists(providerCommand)
       ? { id: "provider_command", status: "ok", message: `Default provider '${defaultProvider}' command is available.` }
       : {
           id: "provider_command",
           status: "warning",
           message: `Default provider '${defaultProvider}' is not configured or its command is unavailable.`,
-          remediation: "Add provider.commands for the default provider in .relay/config.json."
+          remediation: "Set provider.default to an installed built-in provider, or add provider.commands for it, in .relay/config.json."
         });
 
-    const gcCommand = config.gc.command ?? providerCommand;
-    checks.push(gcCommand?.[0] && commandExists(gcCommand[0])
+    const gcCommand = config.gc.command?.[0] ?? providerExecutable(resolveProviderNameForTask("gc", config), config);
+    checks.push(gcCommand && commandExists(gcCommand)
       ? { id: "gc_command", status: "ok", message: "GC command is available." }
       : {
           id: "gc_command",

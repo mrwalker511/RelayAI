@@ -191,7 +191,7 @@ Controls local token estimation and budget enforcement. Relay estimates token co
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `provider` | string | `"generic"` | Token estimator profile. Known values: `generic`, `anthropic`, `openai`, `ollama`, `copilot`. When a known provider + model combination is set, Relay auto-scales limits as a fraction of the model's context window. |
+| `provider` | string | `"generic"` | Token estimator profile. Known values: `generic`, `anthropic`, `openai`, `ollama`, `llama.cpp`, `copilot`. When a known provider + model combination is set, Relay auto-scales limits as a fraction of the model's context window. |
 | `model` | string | `"default"` | Model name for context window lookup. See `packages/core/src/config/relay-config.ts` for the full list of known models. |
 | `hardLimit` | number | `100000` | Blocks prompt execution above this token count |
 | `warningLimit` | number | `50000` | Emits a stderr warning above this token count |

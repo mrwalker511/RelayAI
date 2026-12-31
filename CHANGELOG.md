@@ -13,9 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
 ### Added
+- Built-in `llama.cpp` provider: sends prompts to a running `llama-server`, streams the answer, and supports `--measure` and `relay gc run`
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- `relay doctor` no longer reports built-in providers as "not configured", and checks the provider that `routing.gc` selects
 - `docs/MCP.md`: corrected the Claude Code setup, which pointed to a settings file Claude Code does not read
 - CI: restored the `tsx` specifier in `pnpm-lock.yaml` after the zod 4.6.7 merge reset it, so `pnpm install --frozen-lockfile` passes again
 - Token counting no longer crashes on text such as `<|endoftext|>` or stalls on very long unbroken lines

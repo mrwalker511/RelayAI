@@ -150,6 +150,51 @@ Codex reports `input_tokens` **inclusive** of `cached_input_tokens` (unlike Clau
 
 The Copilot CLI takes the prompt as the `-p` **argument**, so it uses the `{prompt}` placeholder rather than stdin. Copilot exposes token usage only via OpenTelemetry — not on stdout — so it **cannot** be auto-measured: `relay ask --provider copilot --measure` will route the prompt but record no provider usage. Use Copilot for routing prompts through your Copilot subscription; use Codex (or Claude) when you want measured savings.
 
+### llama.cpp (local model, measured)
+
+Relay has a built-in `llama.cpp` provider that talks to a running `llama-server`. Start the server with your model:
+
+```bash
+llama-server -m /path/to/model.gguf -c 32768
+```
+
+Then select it in `.relay/config.json`. No `commands` entry is needed:
+
+```json
+{
+  "provider": {
+    "default": "llama.cpp"
+  },
+  "tokens": {
+    "provider": "llama.cpp",
+    "warningLimit": 16000,
+    "requireConfirmationAbove": 22000,
+    "hardLimit": 27000
+  }
+}
+```
+
+Keep `hardLimit` below the server's context size (`-c`) so there is room for the answer. Relay cannot detect that size: without explicit limits it assumes 128,000 tokens. The server refuses prompts that do not fit, and Relay shows its error.
+
+```bash
+relay ask "Review my current changes" --provider llama.cpp
+```
+
+`relay gc run` uses the same server, so session history stays local too. To use llama.cpp only for that, keep another default provider and set `"routing": { "gc": "llama.cpp" }`.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `LLAMA_API_URL` | Server address. Defaults to `http://localhost:8080` |
+| `LLAMA_API_KEY` | Key, if the server was started with `--api-key` |
+| `LLAMA_MODEL` | Model name, if the server offers more than one |
+
+Notes:
+
+- Answers stream as they are generated. With `--measure`, Relay prints one JSON object with the answer and token usage instead.
+- llama.cpp reuses its work on the unchanged start of a prompt, so Relay's stable zones make repeat calls faster. Measured usage reports those tokens as cached.
+- `relay ask` stops after 5 minutes. On a slow machine, use a smaller model or a shorter context.
+- `relay doctor` does not check whether the server is running. `relay ask` tells you if it cannot connect.
+
 ### Ollama (local model)
 
 ```json

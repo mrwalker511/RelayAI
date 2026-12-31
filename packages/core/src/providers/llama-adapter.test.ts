@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { DEFAULT_RELAY_CONFIG } from "../config/relay-config.js";
+import { createShellProvider } from "./shell-provider.js";
+import { parseProviderUsage } from "./usage-parser.js";
+
+interface Run { code: number | null; stdout: string; stderr: string }
+
+/** Runs the built-in provider's real command against the given URL. */
+function runAdapter(url: string, payload: string, measure = false, env: NodeJS.ProcessEnv = {}): Promise<Run> {
+  const builtin = createShellProvider("llama.cpp", DEFAULT_RELAY_CONFIG);
+  const [command, ...args] = (measure ? builtin.withMeasure() : builtin).commandTemplate;
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, LLAMA_API_URL: url, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(payload);
+  });
+}
+
+async function withServer(
+  respond: (res: ServerResponse) => void,
+  check: (url: string, seen: { req?: IncomingMessage; body?: Record<string, unknown> }) => Promise<void>
+): Promise<void> {
+  const seen: { req?: IncomingMessage; body?: Record<string, unknown> } = {};
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      seen.req = req;
+      seen.body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      respond(res);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await check(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, seen);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const sse = (event: unknown) => `data: ${JSON.stringify(event)}\n\n`;
+const delta = (fields: object, finish: string | null = null) => sse({ choices: [{ delta: fields, finish_reason: finish }] });
+const ANSWER =
+  delta({ role: "assistant", content: null }) + delta({ content: "Héllo " }) + delta({ content: "wörld" }) + delta({}, "stop") +
+  sse({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } } }) +
+  "data: [DONE]\n\n";
+
+test("llama.cpp provider sends the payload as a chat message and streams the answer", async () => {
+  // Split inside a multi-byte character to prove chunk boundaries are handled.
+  const bytes = Buffer.from(ANSWER);
+  const cut = bytes.indexOf(0xc3) + 1;
+  await withServer((res) => {
+    res.write(bytes.subarray(0, cut));
+    setTimeout(() => res.end(bytes.subarray(cut)), 20);
+  }, async (url, seen) => {
+    const result = await runAdapter(url, "päyload", false, { LLAMA_API_KEY: "test-key", LLAMA_MODEL: "m1" });
+    assert.deepEqual(result, { code: 0, stdout: "Héllo wörld\n", stderr: "" });
+    assert.equal(seen.req?.url, "/v1/chat/completions");
+    assert.equal(seen.req?.headers.authorization, "Bearer test-key");
+    assert.deepEqual(seen.body?.messages, [{ role: "user", content: "päyload" }]);
+    assert.equal(seen.body?.model, "m1");
+  });
+});
+
+test("llama.cpp provider reports uncached, cached and output tokens when measured", async () => {
+  await withServer((res) => res.end(ANSWER), async (url) => {
+    const { code, stdout } = await runAdapter(url, "x", true);
+    assert.equal(code, 0);
+    assert.equal((JSON.parse(stdout) as { content: string }).content, "Héllo wörld");
+    assert.deepEqual(parseProviderUsage("llama.cpp", stdout), { inputTokens: 20, cachedInputTokens: 80, outputTokens: 5 });
+  });
+});
+
+test("llama.cpp provider explains server failures and exits non-zero", async () => {
+  const cases: Array<[(res: ServerResponse) => void, RegExp]> = [
+    [(res) => res.writeHead(400).end(JSON.stringify({ error: { message: "request exceeds the available context size" } })), /returned 400: request exceeds/],
+    [(res) => res.end(delta({ content: "part" }) + sse({ error: { message: "out of memory" } })), /failed: out of memory/],
+    [(res) => res.end(delta({ content: "part" })), /before finishing/],
+    [(res) => res.end(delta({ reasoning_content: "hmm" }) + delta({}, "stop")), /reasoning but no answer/],
+  ];
+  for (const [respond, expected] of cases) {
+    await withServer(respond, async (url) => {
+      const { code, stderr } = await runAdapter(url, "x");
+      assert.equal(code, 1);
+      assert.match(stderr, expected);
+    });
+  }
+});
+
+test("llama.cpp provider warns when the answer is cut off", async () => {
+  await withServer((res) => res.end(delta({ content: "part" }, "length")), async (url) => {
+    const { code, stderr } = await runAdapter(url, "x");
+    assert.equal(code, 0);
+    assert.match(stderr, /cut off/);
+  });
+});
+
+test("llama.cpp provider says how to start the server when it is not running", async () => {
+  let closedUrl = "";
+  await withServer((res) => res.end(), async (url) => { closedUrl = url; });
+  const { code, stderr } = await runAdapter(closedUrl, "x");
+  assert.equal(code, 1);
+  assert.match(stderr, /Could not reach llama-server .*ECONNREFUSED.*Start it with/);
+});

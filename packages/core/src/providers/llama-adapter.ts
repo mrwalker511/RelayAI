@@ -1,0 +1,133 @@
+/**
+ * Runs as its own process for the built-in "llama.cpp" provider: reads the
+ * Relay payload from stdin, sends it to a running llama-server, and streams the
+ * answer to stdout. With --json it prints one object holding the answer and
+ * token usage instead, which `relay ask --measure` reads.
+ *
+ * Environment: LLAMA_API_URL (default http://localhost:8080), LLAMA_API_KEY and
+ * LLAMA_MODEL (both optional).
+ */
+
+interface StreamEvent {
+  error?: { message?: string };
+  choices?: Array<{
+    delta?: { content?: string | null; reasoning_content?: string | null };
+    finish_reason?: string | null;
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  } | null;
+}
+
+async function readStdin(): Promise<string> {
+  process.stdin.setEncoding("utf8");
+  let text = "";
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
+}
+
+/** Yields the JSON events of a server-sent-event stream. */
+async function* readEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<StreamEvent> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const data = /^data:\s*(.+?)\s*$/.exec(line)?.[1];
+      if (data && data !== "[DONE]") yield JSON.parse(data) as StreamEvent;
+    }
+  }
+}
+
+async function connect(url: string, payload: string): Promise<Response> {
+  const { LLAMA_API_KEY: apiKey, LLAMA_MODEL: model } = process.env;
+  try {
+    return await fetch(`${url}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        ...(model ? { model } : {}),
+        messages: [{ role: "user", content: payload }],
+        stream: true,
+        stream_options: { include_usage: true },
+        // Reuse the server's work on the stable prefix from the previous call.
+        cache_prompt: true,
+      }),
+    });
+  } catch (error) {
+    const { message, cause } = error as Error & { cause?: { code?: string; message?: string } };
+    throw new Error(
+      `Could not reach llama-server at ${url} (${cause?.code ?? cause?.message ?? message}). ` +
+      "Start it with `llama-server -m <model.gguf>`, or set LLAMA_API_URL."
+    );
+  }
+}
+
+async function main(): Promise<void> {
+  const asJson = process.argv.includes("--json");
+  const url = (process.env.LLAMA_API_URL || "http://localhost:8080").replace(/\/+$/, "");
+  const response = await connect(url, await readStdin());
+
+  if (!response.ok || !response.body) {
+    const text = await response.text();
+    let detail = text;
+    try {
+      detail = (JSON.parse(text) as StreamEvent).error?.message ?? text;
+    } catch {
+      // Not JSON; show the raw body.
+    }
+    throw new Error(`llama-server returned ${response.status}: ${detail.slice(0, 500)}`);
+  }
+
+  let content = "";
+  let sawReasoning = false;
+  let finishReason: string | null = null;
+  let usage: StreamEvent["usage"];
+  for await (const event of readEvents(response.body)) {
+    if (event.error) throw new Error(`llama-server failed: ${event.error.message ?? "unknown error"}`);
+    const choice = event.choices?.[0];
+    const text = choice?.delta?.content ?? "";
+    if (text && !asJson) process.stdout.write(text);
+    content += text;
+    if (choice?.delta?.reasoning_content) sawReasoning = true;
+    finishReason = choice?.finish_reason ?? finishReason;
+    usage = event.usage ?? usage;
+  }
+
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify({
+      content,
+      // Same field names as Codex, whose input_tokens also include cached ones.
+      ...(usage ? {
+        usage: {
+          input_tokens: usage.prompt_tokens ?? 0,
+          cached_input_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+          output_tokens: usage.completion_tokens ?? 0,
+        },
+      } : {}),
+    })}\n`);
+  } else if (content && !content.endsWith("\n")) {
+    process.stdout.write("\n");
+  }
+
+  if (!finishReason) throw new Error("llama-server closed the connection before finishing its answer.");
+  if (finishReason === "length") {
+    process.stderr.write("[relay] Warning: the answer was cut off by the server's context or output limit.\n");
+  }
+  if (!content) {
+    throw new Error(`llama-server returned ${sawReasoning ? "reasoning but no answer" : "an empty answer"}.`);
+  }
+}
+
+main().catch((error: Error) => {
+  process.stderr.write(`[relay] ${error.message}\n`);
+  // Not process.exit(): that could cut off output still being written.
+  process.exitCode = 1;
+});

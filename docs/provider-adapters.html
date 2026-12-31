@@ -394,6 +394,54 @@ This flag bypasses Claude Code&#39;s interactive tool-use confirmation prompts. 
 }
 </code></pre>
 <p>The Copilot CLI takes the prompt as the <code>-p</code> <strong>argument</strong>, so it uses the <code>{prompt}</code> placeholder rather than stdin. Copilot exposes token usage only via OpenTelemetry — not on stdout — so it <strong>cannot</strong> be auto-measured: <code>relay ask --provider copilot --measure</code> will route the prompt but record no provider usage. Use Copilot for routing prompts through your Copilot subscription; use Codex (or Claude) when you want measured savings.</p>
+<h3>llama.cpp (local model, measured)</h3>
+<p>Relay has a built-in <code>llama.cpp</code> provider that talks to a running <code>llama-server</code>. Start the server with your model:</p>
+<pre><code class="language-bash">llama-server -m /path/to/model.gguf -c 32768
+</code></pre>
+<p>Then select it in <code>.relay/config.json</code>. No <code>commands</code> entry is needed:</p>
+<pre><code class="language-json">{
+  &quot;provider&quot;: {
+    &quot;default&quot;: &quot;llama.cpp&quot;
+  },
+  &quot;tokens&quot;: {
+    &quot;provider&quot;: &quot;llama.cpp&quot;,
+    &quot;warningLimit&quot;: 16000,
+    &quot;requireConfirmationAbove&quot;: 22000,
+    &quot;hardLimit&quot;: 27000
+  }
+}
+</code></pre>
+<p>Keep <code>hardLimit</code> below the server&#39;s context size (<code>-c</code>) so there is room for the answer. Relay cannot detect that size: without explicit limits it assumes 128,000 tokens. The server refuses prompts that do not fit, and Relay shows its error.</p>
+<pre><code class="language-bash">relay ask &quot;Review my current changes&quot; --provider llama.cpp
+</code></pre>
+<p><code>relay gc run</code> uses the same server, so session history stays local too. To use llama.cpp only for that, keep another default provider and set <code>&quot;routing&quot;: { &quot;gc&quot;: &quot;llama.cpp&quot; }</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Environment variable</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>LLAMA_API_URL</code></td>
+<td>Server address. Defaults to <code>http://localhost:8080</code></td>
+</tr>
+<tr>
+<td><code>LLAMA_API_KEY</code></td>
+<td>Key, if the server was started with <code>--api-key</code></td>
+</tr>
+<tr>
+<td><code>LLAMA_MODEL</code></td>
+<td>Model name, if the server offers more than one</td>
+</tr>
+</tbody></table>
+<p>Notes:</p>
+<ul>
+<li>Answers stream as they are generated. With <code>--measure</code>, Relay prints one JSON object with the answer and token usage instead.</li>
+<li>llama.cpp reuses its work on the unchanged start of a prompt, so Relay&#39;s stable zones make repeat calls faster. Measured usage reports those tokens as cached.</li>
+<li><code>relay ask</code> stops after 5 minutes. On a slow machine, use a smaller model or a shorter context.</li>
+<li><code>relay doctor</code> does not check whether the server is running. <code>relay ask</code> tells you if it cannot connect.</li>
+</ul>
 <h3>Ollama (local model)</h3>
 <pre><code class="language-json">{
   &quot;provider&quot;: {

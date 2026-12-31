@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { RelayConfig } from "../config/relay-config.js";
 import type { ProviderAdapter, ProviderResult, SendPromptOptions } from "./provider.js";
+
+const LLAMA_ADAPTER = fileURLToPath(new URL("./llama-adapter.js", import.meta.url));
 
 const PROVIDER_DEFAULTS: Record<string, string[]> = {
   claude: ["claude"],
@@ -12,6 +15,7 @@ const PROVIDER_DEFAULTS: Record<string, string[]> = {
   copilot: ["copilot", "-p", "{prompt}"],
   local: ["ollama", "run", "--nowordwrap", "qwen2.5-coder:7b"],
   "ollama-local": ["ollama", "run", "--nowordwrap", "qwen2.5-coder:7b"],
+  "llama.cpp": [process.execPath, LLAMA_ADAPTER],
 };
 
 /** Providers whose command template injects the payload as an argv element instead of stdin. */
@@ -52,9 +56,14 @@ export class ShellProvider implements ProviderAdapter {
    *   - claude -> append ["--output-format","json"] unless already configured.
    *   - codex  -> ensure "--json" is present, inserted right AFTER the "exec"
    *               sub-command (so `codex exec --json -`, not after a trailing "-").
+   *   - llama.cpp -> append "--json" for the bundled adapter.
    * Any other provider is a no-op.
    */
   withMeasure(): ShellProvider {
+    if (this.args[0] === LLAMA_ADAPTER) {
+      if (this.args.includes("--json")) return this;
+      return new ShellProvider(this.name, this.command, [...this.args, "--json"], this.timeoutMs);
+    }
     const bin = basename(this.command);
     if (bin === "claude") {
       if (this.args.includes("--output-format")) return this;

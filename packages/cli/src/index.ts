@@ -448,7 +448,7 @@ program.command("ask")
   .option("--staged", "Use staged diff instead of full session diff")
   .option("--diff-mode <mode>", "Diff rendering mode: full | summarized | auto (default: auto)")
   .option("--include-timestamp", "Include ISO timestamp in dynamic input zone")
-  .option("--measure", "Capture provider usage for measured savings (auto-adds --output-format json for the claude builtin)")
+  .option("--measure", "Capture provider usage for measured savings (auto-adds --output-format json for claude, --json for codex and llama.cpp)")
   .action(async (prompt: string, options: { provider?: string; model?: string; dryRun?: boolean; staged?: boolean; diffMode?: "full" | "summarized" | "auto"; includeTimestamp?: boolean; measure?: boolean }) => {
     ensureRelayDir();
 

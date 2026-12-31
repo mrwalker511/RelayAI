@@ -63,3 +63,16 @@ test("dashboard script parses and never writes HTML", () => {
   assert.doesNotThrow(() => new Function(DASHBOARD_SCRIPT));
   assert.doesNotMatch(DASHBOARD_SCRIPT, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });
+
+test("dashboard serves the text of one call by id, to allowed hosts only", async () => {
+  const server = createDashboardServer(() => data, (id) => (id === "a|b" ? [{ title: "Question", text: "hi", chars: 2 }] : null));
+  const port = await listenDashboard(server, 0);
+  try {
+    assert.equal(JSON.parse((await get(port, "/api/text?id=a%7Cb")).body).parts[0].text, "hi");
+    assert.equal((await get(port, "/api/text?id=other")).status, 404);
+    assert.equal((await get(port, "/api/text")).status, 404);
+    assert.equal((await get(port, "/api/text?id=a%7Cb", { host: `evil.example:${port}` })).status, 403);
+  } finally {
+    server.close();
+  }
+});

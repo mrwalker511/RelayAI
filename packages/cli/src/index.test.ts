@@ -1165,3 +1165,23 @@ test("a provider that cannot start is still logged, with the reason", { skip: ca
   assert.equal(event.provider_failure, "command_not_found");
   assert.equal(event.provider_exit_code, 1);
 });
+
+test("relay ask keeps the prompt and answer only when recording is on", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
+  const { cwd } = runRelay(["init"], tempGitWorkspace());
+  const configPath = join(cwd, ".relay", "config.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, Record<string, unknown>>;
+  config.provider.commands = { echo: [process.execPath, "-e", "process.stdin.resume().on('end', () => console.log('the answer'))"] };
+  const ask = (enabled: boolean): Record<string, unknown> => {
+    writeFileSync(configPath, JSON.stringify({ ...config, recording: { enabled } }));
+    const { result } = runRelay(["ask", "my question", "--provider", "echo"], cwd);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "the answer\n");
+    const log = readFileSync(join(cwd, ".relay", "audit.log"), "utf8");
+    assert.doesNotMatch(log, /my question|the answer/);
+    return JSON.parse(log.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown>;
+  };
+  assert.equal(ask(false).recording_id, undefined);
+  const { parts } = JSON.parse(readFileSync(join(cwd, ".relay", "recordings", `${ask(true).recording_id as string}.json`), "utf8")) as { parts: Array<{ title: string; text: string }> };
+  assert.deepEqual(parts.map((p) => p.title), ["Question", "Answer", "Static block", "State layer", "Dynamic input"]);
+  assert.deepEqual([parts[0].text, parts[1].text], ["my question", "the answer\n"]);
+});

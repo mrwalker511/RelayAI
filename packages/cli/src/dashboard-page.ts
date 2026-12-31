@@ -72,6 +72,8 @@ h1 { font-size: 2.3rem; line-height: 1.25; font-weight: 700; letter-spacing: -.0
 .cols > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rows { overflow-y: auto; min-height: 0; list-style: none; }
 #rows li { border-top: .1rem solid var(--line); }
+#rows .session { position: sticky; top: 0; z-index: 1; display: flex; gap: 1.4rem; align-items: baseline; padding: 1.1rem 1rem .7rem; background: #fff; }
+.session b { font-size: 1.4rem; }
 .row { border-radius: .9rem; }
 .row:hover { background: #f1f4fb; }
 .row:focus-visible { outline-offset: -.2rem; }
@@ -89,10 +91,10 @@ footer { display: flex; justify-content: space-between; gap: 2rem; color: var(--
 #close { width: 3.4rem; height: 3.4rem; border-radius: 50%; background: #eef1f7; display: grid; place-items: center; flex: none; }
 #copy-detail, #copy-status { min-width: 16.6rem; justify-content: center; }
 body.open .metric p { white-space: normal; }
-body.open .cols { grid-template-columns: 9.8rem 8.4rem minmax(0, 1fr) 8.4rem 5.4rem 6rem; gap: 1rem; }
+body.open .cols { grid-template-columns: 9.8rem 8.4rem minmax(0, 1fr) 8.4rem 5.4rem 6.4rem; gap: 1rem; }
 body.open .row > :nth-child(3) { white-space: normal; }
 #updated { white-space: nowrap; }
-#detail .primary { align-self: flex-start; margin: 1.4rem 0; box-shadow: none; }
+#detail .primary { box-shadow: none; }
 #detail-body { overflow-y: auto; min-height: 0; }
 .group { padding: 1.2rem 0; border-top: .1rem solid var(--line); }
 .group h3 { font-size: 1.35rem; margin-bottom: .4rem; }
@@ -102,6 +104,15 @@ body.open .row > :nth-child(3) { white-space: normal; }
 .facts dd { text-align: right; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .facts .long { grid-column: 1 / -1; text-align: left; font-weight: 400; }
 .facts .hash { font: 1.05rem/1.4 ui-monospace, Consolas, monospace; }
+.text { padding: 1.2rem 0; border-top: .1rem solid var(--line); }
+.text summary { font-weight: 600; cursor: pointer; }
+.text summary small { font-size: 1.15rem; font-weight: 400; color: var(--ink-2); margin-left: .6rem; }
+.text pre { margin-top: .8rem; padding: 1rem 1.2rem; max-height: 34rem; overflow: auto; border-radius: .9rem; background: #f4f6fa; white-space: pre-wrap; overflow-wrap: anywhere; font: 1.2rem/1.5 ui-monospace, Consolas, monospace; }
+.text .prose { font: inherit; }
+#copies { display: flex; flex-wrap: wrap; gap: .8rem; margin: 1.4rem 0; }
+#copies .action { padding: .65rem 1rem; }
+#copies #copy-detail { min-width: 15.6rem; }
+#copy-text { background: #eef1f7; box-shadow: none; }
 .group .action { background: #eef1f7; box-shadow: none; margin-top: .7rem; }
 
 body.stale #metrics, body.stale #log, body.stale footer, body.stale #detail { opacity: .45; }
@@ -132,19 +143,26 @@ const CHECKS = { config: "Config", token_budget: "Token budget", git_delta: "Git
 const CHECK_STATUS = { ok: "OK", warning: "Needs attention", error: "Problem" };
 const TYPES = {
   ask: "Prompt", mcp_call: "Agent call", usage: "Usage added", gc_run: "Cleanup", session_start: "Session", session_end: "Session",
-  anomaly: "Call burst", budget_warning: "Large prompt", budget_blocked: "Blocked"
+  claude: "Claude Code", codex: "Codex", anomaly: "Call burst", budget_warning: "Large prompt", budget_blocked: "Blocked"
 };
 const byId = (id) => document.getElementById(id);
 const SVG = byId("mark").namespaceURI;
 const number = (n) => n.toLocaleString("en-US");
 const percent = (share) => Math.floor(share * 100) + "%";
-const duration = (ms) => ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s";
+const duration = (ms) => ms < 1000 ? Math.round(ms) + " ms" : ms < 60000 ? (ms / 1000).toFixed(1) + " s" : Math.floor(ms / 60000) + "m " + Math.floor(ms / 1000) % 60 + "s";
+const SOURCES = { relay: "Relay session", claude: "Claude Code session", codex: "Codex session" };
+const when = (ts) => {
+  const date = new Date(ts);
+  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? time : date.toLocaleDateString() + ", " + time;
+};
 const clock = (ts) => new Date(ts).toLocaleTimeString();
 const plural = (n, word) => number(n) + " " + word + (n === 1 ? "" : "s");
 let lastUpdate = null;
 let latest = null;
 let selected = null;
 let shown = null;
+let callText = null;
 const drawn = {};
 
 function el(tag, content, className) {
@@ -349,7 +367,7 @@ function renderContext(context) {
     tick.title = name + " at " + number(limit);
     track.append(tick);
   }
-  body.replaceChildren(value, track, legend, el("p", "Estimated tokens. Warns at " + number(warning) + ", asks at " + number(confirm), "sub"));
+  body.replaceChildren(value, track, legend, el("p", "Estimated. Warns at " + number(warning) + ", asks at " + number(confirm), "sub"));
 }
 
 function renderSavings({ savings, price }) {
@@ -364,25 +382,35 @@ function renderSavings({ savings, price }) {
   byId("savings").textContent = line;
 }
 
-function renderActivity(rows) {
+function sessionHeader(session) {
+  const item = el("li", undefined, "session");
+  const facts = [session.calls > 0 ? plural(session.calls, "call") : "No calls yet"];
+  if (session.failed > 0) facts.push(session.failed + " failed");
+  if (session.input_tokens !== null) facts.push(number(session.input_tokens) + " input tokens, " + percent(session.reused_share) + " reused");
+  item.append(el("b", session.source === "none" ? "Outside a session" : SOURCES[session.source] + " from " + when(session.started)), el("span", facts.join(" · "), "sub"));
+  return item;
+}
+
+function renderActivity({ activity: rows, sessions }) {
   const list = byId("rows");
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.entry : undefined;
   const { scrollTop, scrollHeight } = list;
   byId("activity-empty").hidden = rows.length > 0;
   byId("columns").hidden = rows.length === 0;
-  list.replaceChildren(...rows.map((row) => {
+  list.replaceChildren(...rows.flatMap((row, i) => {
     const item = el("li");
     const button = el("button", undefined, "row cols" + (row.failed ? " failed" : ""));
     button.type = "button";
     button.dataset.entry = row.id;
-    const cells = [clock(row.ts), TYPES[row.type] || row.type, (row.failed ? "✗ " : "") + row.result,
+    const cells = [clock(row.ts), TYPES[row.type] || row.type, row.failed ? "✗ " + row.result : row.preview || row.result,
       row.input ? (row.input.measured ? "" : "~") + number(row.input.tokens) : "",
       row.reused_share === null ? "" : percent(row.reused_share), row.duration_ms === null ? "" : duration(row.duration_ms)];
     button.append(...cells.map((cell) => el("span", cell)));
-    button.children[2].title = row.result;
+    button.children[2].title = cells[2];
     button.addEventListener("click", () => select({ kind: "entry", id: row.id }));
     item.append(button);
-    return item;
+    const starts = i === 0 || rows[i - 1].session !== row.session;
+    return starts ? [sessionHeader(sessions.find((s) => s.key === row.session)), item] : [item];
   }));
   // New lines arrive on top; hold the reader's place if they have scrolled down.
   if (scrollTop > 0) list.scrollTop = scrollTop + list.scrollHeight - scrollHeight;
@@ -409,6 +437,7 @@ function select(target) {
   byId("detail").hidden = !selected;
   document.body.classList.toggle("open", Boolean(selected));
   delete drawn.detail;
+  callText = null;
   renderSelected();
   markSelected();
   if (selected) byId("detail-body").scrollTop = 0;
@@ -430,17 +459,57 @@ function renderSelected() {
   const row = latest.activity.find((r) => r.id === selected.id);
   // An entry that has left the list stays open as last seen.
   if (!row) return;
-  draw("detail", row, () => {
+  if (row.text_id && !callText) loadText(row.text_id);
+  draw("detail", { row, callText, recording: latest.recording_enabled }, () => {
     const title = (TYPES[row.type] || row.type) + (row.failed ? " failed" : "");
-    showDetail(title, new Date(row.ts).toLocaleString(), row.details, () => report(title + ", " + row.ts, row.details));
+    showDetail(title, new Date(row.ts).toLocaleString(), row.details,
+      () => report(title + ", " + row.ts, row.details), textSections(row));
   });
 }
 
-function showDetail(title, when, groups, text) {
+async function loadText(id) {
+  const mine = callText = { state: "loading", parts: [] };
+  try {
+    const response = await fetch("/api/text?id=" + encodeURIComponent(id), { cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (response.ok) mine.parts = (await response.json()).parts;
+    mine.state = response.ok ? "ready" : "gone";
+  } catch {
+    mine.state = "gone";
+  }
+  if (callText === mine) renderSelected();
+}
+
+const cutNote = (part) => number(part.chars) + " characters" + (part.text.length < part.chars ? ", first " + number(part.text.length) + " kept" : "");
+
+// The question and answer are open; the long parts wait for a click.
+function textSections(row) {
+  if (!row.text_id) {
+    if (row.type !== "ask" && row.type !== "budget_blocked") return [];
+    return [el("p", latest.recording_enabled
+      ? "No text was kept for this call."
+      : "The text of this call was not kept. To keep future ones, set recording.enabled to true in .relay/config.json.", "group sub")];
+  }
+  if (!callText || callText.state === "loading") return [el("p", "Loading the text", "group sub")];
+  if (callText.state === "gone") return [el("p", "The text of this call is no longer available.", "group sub")];
+  return callText.parts.map((part) => {
+    const box = el("details", undefined, "text");
+    box.open = part.title === "Question" || part.title === "Answer";
+    const heading = el("summary", part.title);
+    heading.append(el("small", cutNote(part)));
+    const body = el("pre", part.text);
+    body.tabIndex = 0;
+    if (box.open) body.className = "prose";
+    box.append(heading, body);
+    return box;
+  });
+}
+
+function showDetail(title, when, groups, text, sections = []) {
   shown = text;
+  byId("copy-text").hidden = !callText || callText.parts.length === 0;
   byId("detail-title").textContent = title;
   byId("detail-when").textContent = when;
-  byId("detail-body").replaceChildren(...groups.map((group) => {
+  byId("detail-body").replaceChildren(...sections, ...groups.map((group) => {
     const box = el("section", undefined, "group");
     const heading = el("h3", group.title);
     if (group.basis) heading.append(el("small", group.basis));
@@ -463,6 +532,8 @@ byId("close").addEventListener("click", () => select(null));
 byId("checks").addEventListener("click", () => select({ kind: "checks", id: "checks" }));
 byId("copy-status").addEventListener("click", (event) => copyProblem(event.currentTarget));
 byId("copy-detail").addEventListener("click", (event) => copy(shown(), event.currentTarget));
+byId("copy-text").addEventListener("click", (event) => copy(
+  shown() + callText.parts.map((part) => "\\n## " + part.title + " (" + cutNote(part) + ")\\n\\n" + part.text + "\\n").join(""), event.currentTarget));
 document.addEventListener("keydown", (event) => { if (event.key === "Escape" && selected) select(null); });
 
 async function poll() {
@@ -478,7 +549,7 @@ async function poll() {
     draw("cache", data.cache, renderCache);
     draw("context", data.context, renderContext);
     draw("savings", { savings: data.savings, price: data.price_per_million }, renderSavings);
-    draw("activity", data.activity, renderActivity);
+    draw("activity", { activity: data.activity, sessions: data.sessions }, renderActivity);
     renderSelected();
     lastUpdate = new Date();
     byId("updated").textContent = "Updated " + lastUpdate.toLocaleTimeString();
@@ -532,7 +603,8 @@ ${metric("context", "Context")}
 <aside id="detail" aria-labelledby="detail-title" hidden>
 <header><div><h2 id="detail-title"></h2><p id="detail-when" class="sub"></p></div>
 <button id="close" type="button" aria-label="Close details"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
-<button id="copy-detail" type="button" class="action primary">${COPY_ICON}<span data-label>Copy for Claude</span></button>
+<div id="copies"><button id="copy-detail" type="button" class="action primary">${COPY_ICON}<span data-label>Copy for Claude</span></button>
+<button id="copy-text" type="button" class="action" hidden>${COPY_ICON}<span data-label>Copy with text</span></button></div>
 <div id="detail-body" tabindex="0" role="region" aria-label="Details"></div>
 </aside>
 </main>

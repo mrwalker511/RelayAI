@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { appendAuditEvent } from "../audit/audit-log.js";
 import { readRelayWorkspace } from "../workspace-context.js";
+import { saveRecording, textPart } from "../audit/recording.js";
+import { DEFAULT_RELAY_CONFIG } from "../config/relay-config.js";
 import { createDashboardSource } from "./dashboard-data.js";
 
 function workspace(): { cwd: string; log: string } {
@@ -133,7 +135,7 @@ test("dashboard groups the details of a measured call", () => {
   assert.match(id, /ask/);
   assert.deepEqual(detail(details, "Call"), {
     Provider: "llama.cpp", Model: "Provider default", Route: "Sent to a provider", Outcome: "Succeeded", Duration: "1.5 s",
-    "Your prompt": "42 characters, text not logged"
+    "Your prompt": "42 characters"
   });
   assert.deepEqual(detail(details, "Tokens used"), {
     "Input, total": "1,000", "Reused from cache": "900", "Newly read": "100", Answer: "12", "Share reused": "90%"
@@ -206,4 +208,36 @@ test("dashboard does not compare a call with one that failed", () => {
     + line({ ...call, provider_exit_code: 0, duration_ms: 3000 }));
   const { activity } = createDashboardSource({ cwd })();
   assert.equal(detail(activity[0].details, "Compared with the last successful call").Time, "1.0 s slower");
+});
+
+test("dashboard groups calls by session, newest first, and leaves out sessions without calls", () => {
+  const { cwd, log } = workspace();
+  const at = (minute: number) => ({ ts: `2026-12-01T10:0${minute}:00.000Z` });
+  writeFileSync(log,
+    line({ ...at(0), event: "session_start", session_id: "empty" })
+    + line({ ...at(1), event: "session_start" })
+    + line({ ...at(2), event: "ask", provider: "p", provider_exit_code: 0, usage_source: "provider", usage_input_tokens: 25, usage_cached_input_tokens: 75 })
+    + line({ ...at(3), event: "mcp_call", tool: "t", ok: true, session_id: "s2" })
+    + line({ ...at(4), event: "ask", provider: "p", provider_exit_code: 1 }));
+  const { activity, sessions } = createDashboardSource({ cwd })();
+  assert.deepEqual(activity.map((r) => [r.session, r.type]), [["s1", "ask"], ["s1", "ask"], ["s1", "session_start"], ["s2", "mcp_call"]]);
+  assert.deepEqual(sessions[0], {
+    key: "s1", source: "relay", started: "2026-12-01T10:01:00.000Z", calls: 2, failed: 1, input_tokens: 100, reused_share: 0.75
+  });
+});
+
+test("dashboard offers a recorded call's text by id and nothing else", () => {
+  const { cwd, log } = workspace();
+  const relayDir = join(cwd, ".relay");
+  const config = { ...DEFAULT_RELAY_CONFIG, recording: { enabled: true, maxCalls: 5 } };
+  const saved = saveRecording(relayDir, config, [textPart("Question", "why  is it\nslow?"), textPart("Answer", "because")]);
+  writeFileSync(log, line({ event: "ask", provider: "p", ...saved }) + line({ event: "ask", provider: "p", recording_id: "../../config" }));
+  const source = createDashboardSource({ cwd });
+  const [bad, good] = source().activity;
+  assert.equal(good.preview, "why is it slow?");
+  assert.equal(source.readText(good.text_id!)?.[1].text, "because");
+  assert.equal(bad.text_id, null);
+  assert.equal(source.readText("../config"), null);
+  rmSync(join(relayDir, "recordings"), { recursive: true });
+  assert.equal(source().activity[1].text_id, null);
 });

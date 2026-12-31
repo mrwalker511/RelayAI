@@ -85,16 +85,21 @@ relay dashboard --port 4800 --input-cost-per-million 3
 |---|---|
 | `--port <n>` | Port to listen on (default 4777). |
 | `--input-cost-per-million <n>` | Also show estimated dollar savings at this input price. Cached tokens are priced at 10% of it, as in `relay savings`. |
+| `--agent-logs` | Also show recent Claude Code and Codex conversations from this folder. Off by default. |
 
 The top line says whether anything needs attention and how to fix it. Below it are call speed, cache reuse, the size of each context zone against your token limits, and the last 50 log entries. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.
 
 - Select a line in the list to see everything recorded about it, including why it failed and how it compares with the last successful call in the same session. Select the checks button at the top right to read all six health checks. Press `Esc` or the close button to go back.
 - **Copy for Claude** copies the problem or the open details as plain text, ready to paste into a coding agent. It holds only what the page shows.
 - When the stable part of the prompt changes, the page names what changed, such as `trunk.md`. Sessions started with an older Relay version cannot be compared this way until you run `relay session start` again.
-- Details list only fields Relay records, such as tokens, duration, limits, and hashes. Prompt text and answers are never logged, so they cannot be shown.
+- The list is grouped by session, with the latest active session first. Sessions without calls are left out.
+- To read the question, answer, and full prompt of `relay ask` calls, turn on [`recording`](CONFIGURATION.md#recording). Without it, no text is kept and the page shows only figures such as tokens, duration, and limits.
+- `--agent-logs` reads the conversation logs that Claude Code (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR`) and Codex (`~/.codex/sessions`, or `CODEX_HOME`) already keep on this machine. It shows each question, answer, tool call, and measured token count from the 3 latest sessions of each. Only conversations started in this exact folder are shown, and only the recent part of long ones. Relay does not change or copy these logs. Their formats are not documented by either tool, so an update can make entries disappear until Relay catches up. Subagent conversations are not shown.
+- Agent conversations do not count toward the speed, cache reuse, or savings figures, which cover Relay calls only.
+- With either option on, the start of each question is visible in the list. Keep that in mind on a shared screen. **Copy for Claude** still leaves the text out; **Copy with text** includes it.
 - Cache and savings figures are **measured** and need `relay ask --measure` or `relay usage record`. Context sizes are **estimated** by Relay's tokenizer, without a prompt.
 - Call durations are recorded for `relay ask --provider` calls.
-- The server listens on `127.0.0.1` only, accepts only `GET`, and rejects other `Host` headers. It never sends prompts, diffs, file contents, or semantic state.
+- The server listens on `127.0.0.1` only, accepts only `GET`, and rejects other `Host` headers. Prompts and answers are served only with recording or `--agent-logs` on. Other user accounts on the same machine can also reach the page, so avoid both on a shared machine.
 - Token limits come from `.relay/config.json`, merged over `RELAY_BASE_CONFIG` when it is set.
 
 ---

@@ -14,6 +14,8 @@ export interface ProviderResult {
 export interface SendPromptOptions {
   /** Capture the provider's usage metadata. The user still sees its stdout in real time. */
   capture?: boolean;
+  /** Receives a copy of the provider's stdout. The user still sees it in real time. */
+  onOutput?: (chunk: Buffer) => void;
 }
 
 export interface ProviderAdapter {

@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
 ### Added
+- `relay dashboard --agent-logs` shows recent Claude Code and Codex conversations from the project folder, with measured tokens and tool calls
+- `recording` setting: keeps the question, answer, and full prompt of recent `relay ask` calls for the dashboard. Off by default
+- The dashboard groups its list by session, with calls, failures, tokens, and cache reuse for each
 - `relay dashboard`: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it, how it compares with the last successful call, and a **Copy for Claude** button
 - Failed provider calls are logged with a fixed reason code, including calls that never started or timed out, which were previously missing from the audit log
 - Prefix drift warnings name the part that changed, such as `trunk.md`, and health findings include a suggested fix

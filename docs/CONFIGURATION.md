@@ -285,6 +285,30 @@ Controls the audit event log written to `.relay/audit.log`.
 
 ---
 
+### `recording`
+
+Keeps the full text of `relay ask` calls so that `relay dashboard` can show it: your question, the answer, and the three zones of the prompt. Off by default.
+
+```json
+"recording": {
+  "enabled": true,
+  "maxCalls": 50
+}
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Save each call's text. Also needs `audit.enabled`, because the dashboard finds recordings through the audit log. |
+| `maxCalls` | number | `50` | Recordings to keep, up to 1000. The oldest are deleted first. |
+
+- **Recordings can contain secrets.** The prompt includes your git diff, so it holds anything you changed in a tracked file. Leave this off if that is a concern.
+- Each call is one file in `.relay/recordings/`, readable only by your user account. The folder has its own `.gitignore`, so it stays out of git and out of Relay's own diffs. The audit log itself never holds the text.
+- Each part is cut at 200,000 characters.
+- Turning the setting off keeps existing recordings. Delete the `.relay/recordings` folder to remove them.
+- While recording, the provider writes to Relay instead of directly to your terminal. You still see the answer as it arrives, but some providers drop colors or print in larger chunks.
+
+---
+
 ## Cache Stability Rules
 
 To keep the `STATIC_BLOCK` and `STATE_LAYER` prefix stable across requests (so provider caches hit), avoid putting these in the stable zones:

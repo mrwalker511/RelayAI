@@ -46,6 +46,8 @@ import {
   computeMeasuredSavings,
   measuredCacheHitRate,
   summarizePrefixStability,
+  summarizeTimings,
+  MIN_TOKENS_FOR_READ_SPEED,
   projectSavingsFromHistory
 } from "@relay-cache/core";
 import type { RelayConfig, StaticBlockInput, TokenEstimateOptions, ProviderUsage, ZoneTokenReport } from "@relay-cache/core";
@@ -573,7 +575,9 @@ program.command("ask")
           usage_input_tokens: usage.inputTokens ?? 0,
           usage_cached_input_tokens: usage.cachedInputTokens ?? 0,
           usage_cache_creation_tokens: usage.cacheCreationTokens ?? 0,
-          usage_output_tokens: usage.outputTokens ?? 0
+          usage_output_tokens: usage.outputTokens ?? 0,
+          ...(usage.promptMs !== undefined ? { usage_prompt_ms: usage.promptMs } : {}),
+          ...(usage.outputMs !== undefined ? { usage_output_ms: usage.outputMs } : {})
         } : {})
       });
       process.exit(exitCode);
@@ -1163,6 +1167,7 @@ program.command("savings")
   }) => {
     const events = readAuditLog(auditLogPath);
     const stability = summarizePrefixStability(events, opts.session);
+    const timing = summarizeTimings(events, opts.session);
     const pricingDefined = opts.inputCostPerMillion !== undefined;
     const cachedInputCostPerMillion = opts.cachedInputCostPerMillion ?? (opts.inputCostPerMillion ?? 0) * DEFAULT_CACHED_PRICE_RATIO;
     const measured = pricingDefined ? computeMeasuredSavings(events, {
@@ -1177,7 +1182,7 @@ program.command("savings")
     }, opts.session) : null;
 
     if (opts.json) {
-      console.log(JSON.stringify({ stability, measured, projected }, null, 2));
+      console.log(JSON.stringify({ stability, measured, projected, timing }, null, 2));
       return;
     }
 
@@ -1203,6 +1208,18 @@ program.command("savings")
       out.push(`    saved:              ${money(measured.savings)}  (${pct(savingsPct)})`);
     } else {
       out.push("  (no recorded usage yet — run `relay ask --measure` or `relay usage record`)");
+    }
+    if (timing) {
+      const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+      const rate = (n: number | null) => (n === null ? "" : `  (${n.toFixed(1)} tokens/s)`);
+      out.push("");
+      out.push("TIME IN THE MODEL (measured by llama.cpp)");
+      out.push(`  calls with timing:    ${timing.calls}`);
+      out.push(`  reading the prompt:   ${secs(timing.avgPromptMs)} per call, ${pct(timing.promptShare)} of the time${rate(timing.promptTokensPerSecond)}`);
+      out.push(`  writing the answer:   ${secs(timing.avgOutputMs)} per call, ${pct(1 - timing.promptShare)} of the time${rate(timing.outputTokensPerSecond)}`);
+      out.push(timing.estimatedMsSaved === null
+        ? `  saved by reuse:       unknown until a call reads ${MIN_TOKENS_FOR_READ_SPEED}+ new tokens`
+        : `  saved by reuse:       about ${secs(timing.estimatedMsSaved)} in total  (ESTIMATE: reused tokens at the measured reading speed)`);
     }
     out.push("");
     out.push("PROJECTED FROM HISTORY (Relay zone estimator)");

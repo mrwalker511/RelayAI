@@ -117,6 +117,45 @@ export function measuredCacheHitRate(
   return seen > 0 ? totals.totalCachedInputTokens / seen : null;
 }
 
+/** Below this many new tokens, reading time is mostly fixed overhead and says little about speed. */
+export const MIN_TOKENS_FOR_READ_SPEED = 100;
+
+export interface TimingSummary {
+  calls: number;
+  avgPromptMs: number;
+  avgOutputMs: number;
+  /** Reading the prompt as a share of reading plus writing. */
+  promptShare: number;
+  outputTokensPerSecond: number | null;
+  /** Null until a call has read enough new tokens to measure the speed. */
+  promptTokensPerSecond: number | null;
+  /** ESTIMATE: reused tokens at the measured reading speed. Null when that speed is unknown. */
+  estimatedMsSaved: number | null;
+}
+
+/** Splits provider time into reading the prompt and writing the answer, or null when no call reported it. */
+export function summarizeTimings(events: AuditEvent[], sessionId?: string): TimingSummary | null {
+  const timed = events.filter((e) => (!sessionId || e.session_id === sessionId) && isUsageEvent(e)
+    && asNumber(e.usage_prompt_ms) !== undefined && asNumber(e.usage_output_ms) !== undefined);
+  if (timed.length === 0) return null;
+  const sum = (list: AuditEvent[], key: string): number => list.reduce((total, e) => total + (asNumber(e[key]) ?? 0), 0);
+  const perSecond = (tokens: number, ms: number): number | null => (tokens > 0 && ms > 0 ? tokens / ms * 1000 : null);
+
+  const promptMs = sum(timed, "usage_prompt_ms");
+  const outputMs = sum(timed, "usage_output_ms");
+  const reads = timed.filter((e) => (asNumber(e.usage_input_tokens) ?? 0) >= MIN_TOKENS_FOR_READ_SPEED);
+  const promptTokensPerSecond = perSecond(sum(reads, "usage_input_tokens"), sum(reads, "usage_prompt_ms"));
+  return {
+    calls: timed.length,
+    avgPromptMs: promptMs / timed.length,
+    avgOutputMs: outputMs / timed.length,
+    promptShare: promptMs + outputMs > 0 ? promptMs / (promptMs + outputMs) : 0,
+    outputTokensPerSecond: perSecond(sum(timed, "usage_output_tokens"), outputMs),
+    promptTokensPerSecond,
+    estimatedMsSaved: promptTokensPerSecond === null ? null : sum(timed, "usage_cached_input_tokens") / promptTokensPerSecond * 1000
+  };
+}
+
 export interface ProjectedSavingsResult {
   stabilityRate: number;
   callsWithZoneTokens: number;

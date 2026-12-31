@@ -838,7 +838,7 @@ test("relay ask --measure with llama.cpp prints the plain answer and records usa
   const server = createServer((req, res) => {
     req.resume().on("end", () => res.end([
       { choices: [{ delta: { content: "plain answer" }, finish_reason: "stop" }] },
-      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } } },
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } }, timings: { prompt_ms: 1500, predicted_ms: 4500 } },
     ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -858,6 +858,13 @@ test("relay ask --measure with llama.cpp prints the plain answer and records usa
   assert.equal(ask?.usage_input_tokens, 20);
   assert.equal(ask?.usage_cached_input_tokens, 80);
   assert.equal(ask?.usage_output_tokens, 5);
+  assert.equal(ask?.usage_prompt_ms, 1500);
+  assert.equal(ask?.usage_output_ms, 4500);
+
+  const report = runRelay(["savings"], cwd).result.stdout;
+  assert.match(report, /reading the prompt: +1\.5 s per call, 25\.0% of the time/);
+  assert.match(report, /writing the answer: +4\.5 s per call, 75\.0% of the time/);
+  assert.match(report, /saved by reuse: +unknown until a call reads 100\+ new tokens/);
 });
 
 test("relay ask --measure records the call when its reader leaves early", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {

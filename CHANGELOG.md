@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
 ### Added
+- `relay ask --measure` with `llama.cpp` records the time spent reading the prompt and writing the answer. `relay savings` shows the split and estimates the time saved by reuse; the dashboard shows it per call
 - `relay dashboard`: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it
 - `relay ask` records `duration_ms` for provider calls, and the MCP server records each tool call as an `mcp_call` audit event. The server now writes to `.relay/audit.log`; set `audit.enabled` to `false` to stop this
 - Built-in `llama.cpp` provider: sends prompts to a running `llama-server`, streams the answer, and supports `--measure` and `relay gc run`

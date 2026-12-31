@@ -348,10 +348,11 @@
 <p><strong>Options:</strong> <code>--input &lt;n&gt;</code> (required), <code>--cached-input &lt;n&gt;</code>, <code>--cache-creation &lt;n&gt;</code>, <code>--output &lt;n&gt;</code>, <code>--session &lt;id&gt;</code>. Appends a <code>usage</code> audit event with <code>usage_source: &quot;manual&quot;</code>.</p>
 <hr>
 <h2><code>relay savings</code></h2>
-<p>Reports prompt-cache savings from the audit log in two clearly-labeled sections:</p>
+<p>Reports prompt-cache savings from the audit log in clearly-labeled sections:</p>
 <ul>
 <li><strong>MEASURED</strong> — actual cost vs a no-cache baseline, computed from recorded provider/manual usage (includes the cache-creation surcharge and output). A single first/cache-creating call can show negative savings; the session aggregate is the honest figure.</li>
 <li><strong>PROJECTED FROM HISTORY</strong> — the <strong>measured</strong> prefix-stability rate (fraction of repeat calls whose cacheable prefix was unchanged) fed into the zone estimator. A projection, not a measurement.</li>
+<li><strong>TIME IN THE MODEL</strong> (only for <code>llama.cpp</code> calls made with <code>--measure</code>): the average time spent reading the prompt and writing the answer. Reuse only shortens reading. The time saved is an <strong>estimate</strong>: reused tokens at the reading speed measured on calls with at least 100 new tokens.</li>
 </ul>
 <p><strong>Options:</strong> <code>--input-cost-per-million &lt;n&gt;</code>, <code>--cached-input-cost-per-million &lt;n&gt;</code>, <code>--cache-creation-cost-per-million &lt;n&gt;</code> (default: input × 1.25), <code>--output-cost-per-million &lt;n&gt;</code> (default: 0), <code>--session &lt;id&gt;</code>, <code>--json</code>.</p>
 <hr>

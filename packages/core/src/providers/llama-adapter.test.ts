@@ -61,7 +61,7 @@ const sse = (event: unknown) => `data: ${JSON.stringify(event)}\n\n`;
 const delta = (fields: object, finish: string | null = null) => sse({ choices: [{ delta: fields, finish_reason: finish }] });
 const ANSWER =
   delta({ role: "assistant", content: null }) + delta({ content: "Héllo " }) + delta({ content: "wörld" }) + delta({}, "stop") +
-  sse({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } } }) +
+  sse({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } }, timings: { prompt_ms: 12.5, predicted_ms: 40 } }) +
   "data: [DONE]\n\n";
 
 test("llama.cpp provider sends the payload as a chat message and streams the answer", async () => {
@@ -86,7 +86,7 @@ test("llama.cpp provider still prints the plain answer when measured", async () 
     const { code, stdout, usage } = await runAdapter(url, "x", true);
     assert.equal(code, 0);
     assert.equal(stdout, "Héllo wörld\n");
-    assert.deepEqual(parseProviderUsage("llama.cpp", usage), { inputTokens: 20, cachedInputTokens: 80, outputTokens: 5 });
+    assert.deepEqual(parseProviderUsage("llama.cpp", usage), { inputTokens: 20, cachedInputTokens: 80, outputTokens: 5, promptMs: 12.5, outputMs: 40 });
   });
 });
 

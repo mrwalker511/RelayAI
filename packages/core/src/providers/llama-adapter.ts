@@ -22,6 +22,8 @@ interface StreamEvent {
     completion_tokens?: number;
     prompt_tokens_details?: { cached_tokens?: number };
   } | null;
+  /** llama-server's own clock: reading the prompt, then writing the answer. */
+  timings?: { prompt_ms?: number; predicted_ms?: number };
 }
 
 async function readStdin(): Promise<string> {
@@ -100,6 +102,7 @@ async function main(): Promise<void> {
   let sawReasoning = false;
   let finishReason: string | null = null;
   let usage: StreamEvent["usage"];
+  let timings: StreamEvent["timings"];
   for await (const event of readEvents(response.body)) {
     if (event.error) throw new Error(`llama-server failed: ${event.error.message ?? "unknown error"}`);
     const choice = event.choices?.[0];
@@ -109,6 +112,7 @@ async function main(): Promise<void> {
     if (choice?.delta?.reasoning_content) sawReasoning = true;
     finishReason = choice?.finish_reason ?? finishReason;
     usage = event.usage ?? usage;
+    timings = event.timings ?? timings;
   }
 
   if (content && !content.endsWith("\n")) process.stdout.write("\n");
@@ -119,6 +123,8 @@ async function main(): Promise<void> {
         input_tokens: usage.prompt_tokens ?? 0,
         cached_input_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
         output_tokens: usage.completion_tokens ?? 0,
+        prompt_ms: timings?.prompt_ms,
+        output_ms: timings?.predicted_ms,
       },
     }));
   }

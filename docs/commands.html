@@ -376,12 +376,14 @@ relay dashboard --port 4800 --input-cost-per-million 3
 <td>Also show estimated dollar savings at this input price. Cached tokens are priced at 10% of it, as in <code>relay savings</code>.</td>
 </tr>
 </tbody></table>
-<p>The page shows status, the size of each context zone against your token limits, the share of input tokens reused, call durations, tokens reused, and recent activity. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.</p>
+<p>The page shows status, six health checks, the size of each context zone against your token limits, trends for cache reuse, speed and prompt size, tokens reused, and the last 50 log entries. It updates every 2 seconds. The git-based context is recalculated at most every 10 seconds.</p>
 <ul>
+<li>Select a line in <strong>Activity</strong> to see everything recorded about it, grouped into sections. Select a health check on the left to read its result. Press <code>Esc</code> or the close button to go back.</li>
+<li>Details list only fields Relay records, such as tokens, duration, limits, and hashes. Prompt text and answers are never logged, so they cannot be shown.</li>
 <li>Cache and savings figures are <strong>measured</strong> and need <code>relay ask --measure</code> or <code>relay usage record</code>. Context sizes are <strong>estimated</strong> by Relay&#39;s tokenizer, without a prompt.</li>
 <li>Call durations are recorded for <code>relay ask --provider</code> calls.</li>
 <li>The server listens on <code>127.0.0.1</code> only, accepts only <code>GET</code>, and rejects other <code>Host</code> headers. It never sends prompts, diffs, file contents, or semantic state.</li>
-<li>Token limits come from <code>.relay/config.json</code>. <code>RELAY_BASE_CONFIG</code> is not applied to the context panel.</li>
+<li>Token limits come from <code>.relay/config.json</code>, merged over <code>RELAY_BASE_CONFIG</code> when it is set.</li>
 </ul>
 <hr>
 <h2><code>relay diff</code></h2>

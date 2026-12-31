@@ -5,19 +5,20 @@ import type { AuditEvent } from "../audit/audit-log.js";
 import {
   computeMeasuredSavings,
   DEFAULT_CACHED_PRICE_RATIO,
-  inputTokenSum,
   isUsageEvent,
   measuredCacheHitRate,
   summarizePrefixStability
 } from "../audit/savings.js";
 import { loadRelayConfig } from "../config/load-config.js";
 import { readRelayWorkspace, summarizeContextHealth } from "../workspace-context.js";
-import type { RelayWorkspaceSnapshot } from "../workspace-context.js";
+import type { HealthFindingId, HealthStatus, RelayWorkspaceSnapshot } from "../workspace-context.js";
+import { askFailed, describeEvent, eventDetails, finite, text } from "./event-details.js";
+import type { EventDetailGroup } from "./event-details.js";
 
 const CONTEXT_REFRESH_MS = 10_000;
 const ANOMALY_WINDOW_MS = 10 * 60_000;
 const TREND_CALLS = 20;
-const ACTIVITY_ROWS = 8;
+const ACTIVITY_ROWS = 50;
 
 export type StatusLevel = "healthy" | "warning" | "problem";
 
@@ -27,16 +28,22 @@ export type StatusLevel = "healthy" | "warning" | "problem";
  */
 export interface DashboardData {
   status: { level: StatusLevel; reason: string };
+  /** One entry per health check; empty when the workspace could not be read. */
+  checks: Array<{ id: HealthFindingId; status: HealthStatus; summary: string }>;
   /** Estimated by Relay's tokenizer from the workspace as it is now. */
   context: null | {
     zones: { static_block: number; state_layer: number; dynamic_input: number };
     total: number;
     limits: { warning: number; confirm: number; hard: number };
     budget_status: RelayWorkspaceSnapshot["budget"]["status"];
+    /** Zones that no longer match the start of the session. */
+    changed_zones: Array<"static_block" | "state_layer">;
+    /** Relay's estimate of each recent prompt, oldest first. */
+    recent: Array<{ ts: string; tokens: number }>;
   };
   cache: {
     /** From provider-reported usage; null until a call records it. */
-    measured: null | { last_call_share: number; last_call_at: string; overall_share: number; calls: number };
+    measured: null | { last_call_share: number; last_call_at: string; overall_share: number; calls: number; recent: Array<{ ts: string; share: number }> };
     stable_part: "unchanged" | "changed" | "first_call" | null;
   };
   speed: null | { recent: Array<{ ts: string; ms: number; failed: boolean }> };
@@ -46,7 +53,7 @@ export interface DashboardData {
     cost: null | { saved: number; price_per_million: number };
   };
   price_per_million: number | null;
-  activity: Array<{ ts: string; type: string; result: string; failed: boolean }>;
+  activity: Array<{ id: string; ts: string; type: string; result: string; failed: boolean; details: EventDetailGroup[] }>;
 }
 
 export interface DashboardOptions {
@@ -56,19 +63,11 @@ export interface DashboardOptions {
   readWorkspace?: typeof readRelayWorkspace;
 }
 
-const finite = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-const text = (value: unknown, max = 60): string => (typeof value === "string" ? value.slice(0, max) : "");
-const count = (n: number): string => n.toLocaleString("en-US");
-const seconds = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
-
 /** Damaged or hand-edited lines can parse as JSON without being events. */
 function isEvent(value: unknown): value is AuditEvent {
   const e = value as Partial<AuditEvent> | null;
   return typeof e === "object" && e !== null && typeof e.event === "string" && typeof e.ts === "string";
 }
-
-const askFailed = (e: AuditEvent): boolean => (finite(e.provider_exit_code) ?? 0) !== 0;
 
 /** `Array.prototype.findLast` is newer than the ES2022 library this package targets. */
 function findLast(events: AuditEvent[], match: (e: AuditEvent) => boolean): AuditEvent | undefined {
@@ -76,52 +75,6 @@ function findLast(events: AuditEvent[], match: (e: AuditEvent) => boolean): Audi
     if (match(events[i])) return events[i];
   }
   return undefined;
-}
-
-const promptTokens = (e: AuditEvent): number =>
-  inputTokenSum(e.usage_input_tokens, e.usage_cached_input_tokens, e.usage_cache_creation_tokens);
-
-function describeEvent(e: AuditEvent): { result: string; failed: boolean } {
-  const parts: string[] = [];
-  let failed = false;
-  const ms = finite(e.duration_ms);
-  switch (e.event) {
-    case "ask": {
-      failed = askFailed(e);
-      parts.push(text(e.provider) || "printed payload");
-      if (e.route === "dry-run") parts.push("dry run");
-      if (failed) parts.push(`failed (exit ${finite(e.provider_exit_code)})`);
-      if (ms !== undefined) parts.push(seconds(ms));
-      if (isUsageEvent(e)) {
-        parts.push(`measured: ${count(promptTokens(e))} in, ${count(finite(e.usage_cached_input_tokens) ?? 0)} reused`);
-      } else if (finite(e.budget_tokens) !== undefined) {
-        parts.push(`estimated: ${count(finite(e.budget_tokens)!)} tokens`);
-      }
-      break;
-    }
-    case "mcp_call":
-      failed = e.ok === false;
-      parts.push(text(e.tool), failed ? "failed" : "ok");
-      if (ms !== undefined) parts.push(seconds(ms));
-      break;
-    case "usage":
-      if (isUsageEvent(e)) {
-        parts.push(`measured, entered by hand: ${count(promptTokens(e))} in, ${count(finite(e.usage_cached_input_tokens) ?? 0)} reused`);
-      }
-      break;
-    case "gc_run": {
-      const before = finite(e.original_approx_tokens);
-      const after = finite(e.compacted_approx_tokens);
-      if (before !== undefined && after !== undefined) parts.push(`estimated: ${count(before)} to ${count(after)} tokens`);
-      break;
-    }
-    case "session_start": parts.push("session started"); break;
-    case "session_end": parts.push("session ended"); break;
-    case "anomaly": parts.push("unusually many calls in one minute"); break;
-    case "budget_warning": parts.push("over the warning limit"); break;
-    case "budget_blocked": failed = true; parts.push("blocked: over the hard limit"); break;
-  }
-  return { result: parts.filter(Boolean).join(" · "), failed };
 }
 
 interface Workspace {
@@ -185,6 +138,10 @@ export function buildDashboardData(
   const totals = computeMeasuredSavings(withUsage, pricing);
   const overallShare = measuredCacheHitRate(totals);
   const last = withUsage.at(-1);
+  const shares = withUsage.slice(-TREND_CALLS).flatMap((e) => {
+    const share = measuredCacheHitRate(computeMeasuredSavings([e], pricing));
+    return share === null ? [] : [{ ts: e.ts, share }];
+  });
   const lastShare = last ? measuredCacheHitRate(computeMeasuredSavings([last], pricing)) : null;
 
   const lastAsk = asks.at(-1);
@@ -210,16 +167,20 @@ export function buildDashboardData(
       zones: { static_block, state_layer, dynamic_input },
       total,
       limits: { warning: warning_limit, confirm: confirmation_threshold, hard: hard_limit },
-      budget_status: status
+      budget_status: status,
+      changed_zones: snapshot.prefix.changed_zones,
+      recent: asks.filter((e) => finite(e.budget_tokens) !== undefined).slice(-TREND_CALLS)
+        .map((e) => ({ ts: e.ts, tokens: finite(e.budget_tokens)! }))
     };
   }
 
   return {
     status: buildStatus(events, workspace, options.logError ?? false, options.now),
+    checks: snapshot ? summarizeContextHealth(snapshot).findings.map(({ id, status, summary }) => ({ id, status, summary })) : [],
     context,
     cache: {
       measured: last && lastShare !== null && overallShare !== null
-        ? { last_call_share: lastShare, last_call_at: last.ts, overall_share: overallShare, calls: totals.callsWithUsage }
+        ? { last_call_share: lastShare, last_call_at: last.ts, overall_share: overallShare, calls: totals.callsWithUsage, recent: shares }
         : null,
       stable_part: stablePart
     },
@@ -233,7 +194,14 @@ export function buildDashboardData(
       : null,
     price_per_million: price ?? null,
     activity: events.slice(-ACTIVITY_ROWS).reverse()
-      .map((e) => ({ ts: e.ts, type: text(e.event, 30), ...describeEvent(e) }))
+      .map((e) => ({
+        // Stable across polls, so the page can keep an entry open while new ones arrive.
+        id: [e.ts, text(e.event, 30), text(e.session_id)].join("|"),
+        ts: e.ts,
+        type: text(e.event, 30),
+        ...describeEvent(e),
+        details: eventDetails(e, price)
+      }))
   };
 }
 

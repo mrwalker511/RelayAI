@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
 ### Added
+- `relay ask --measure` with `llama.cpp` records the time spent reading the prompt and writing the answer. `relay savings` shows the split and estimates the time saved by reuse; the dashboard shows it per call
 - `relay dashboard`: a live, read-only local web page showing status, context size by zone, health checks, cache reuse, call speed, tokens saved, and recent activity. Select a log line to see everything recorded about it, how it compares with the last successful call, and a **Copy for Claude** button
 - Failed provider calls are logged with a fixed reason code, including calls that never started or timed out, which were previously missing from the audit log
 - Prefix drift warnings name the part that changed, such as `trunk.md`, and health findings include a suggested fix

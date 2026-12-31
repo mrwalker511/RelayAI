@@ -437,8 +437,8 @@ This flag bypasses Claude Code&#39;s interactive tool-use confirmation prompts. 
 </tbody></table>
 <p>Notes:</p>
 <ul>
-<li>Answers stream as they are generated. With <code>--measure</code>, Relay prints one JSON object with the answer and token usage instead.</li>
-<li>llama.cpp reuses its work on the unchanged start of a prompt, so Relay&#39;s stable zones make repeat calls faster. Measured usage reports those tokens as cached.</li>
+<li>Answers stream as they are generated. <code>--measure</code> still prints the plain answer, and records token usage plus the time spent reading the prompt and writing the answer. <code>relay savings</code> shows that split.</li>
+<li>llama.cpp reuses its work on the unchanged start of a prompt, so Relay&#39;s stable zones cut the reading time of repeat calls. Writing the answer takes just as long, so short prompts with long answers gain little. Measured usage reports those tokens as cached.</li>
 <li><code>relay ask</code> stops after 5 minutes. On a slow machine, use a smaller model or a shorter context.</li>
 <li><code>relay doctor</code> does not check whether the server is running. <code>relay ask</code> tells you if it cannot connect.</li>
 </ul>

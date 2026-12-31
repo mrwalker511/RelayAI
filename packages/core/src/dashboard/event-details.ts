@@ -163,6 +163,12 @@ export function eventDetails(e: AuditEvent, previous?: AuditEvent, inputCostPerM
       ["Answer", tokens(e.usage_output_tokens)],
       ["Share reused", share === null ? undefined : `${Math.floor(share * 100)}%`]
     ], e.usage_source === "manual" ? "entered by hand" : "measured");
+    const promptMs = finite(e.usage_prompt_ms);
+    const outputMs = finite(e.usage_output_ms);
+    add("Time in the model", [
+      ["Reading the prompt", promptMs === undefined ? undefined : seconds(promptMs)],
+      ["Writing the answer", outputMs === undefined ? undefined : seconds(outputMs)]
+    ], "measured");
     if (inputCostPerMillion !== undefined) {
       const amount = `${usage.savings < 0 ? "-" : ""}$${Math.abs(usage.savings).toFixed(4)}`;
       add("Cost", [[`Saved at $${inputCostPerMillion} per million`, amount]], "estimated");

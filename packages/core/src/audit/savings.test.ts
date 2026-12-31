@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   summarizePrefixStability,
   computeMeasuredSavings,
-  projectSavingsFromHistory
+  projectSavingsFromHistory,
+  summarizeTimings
 } from "./savings.js";
 import type { AuditEvent } from "./audit-log.js";
 
@@ -46,6 +47,27 @@ test("computeMeasuredSavings aggregates recorded usage across ask and usage even
   // baseline: (100 + 1M + 1M) @ 10/M = 20.001
   assert.ok(Math.abs(r.baselineCost - 20.001) < 1e-6);
   assert.ok(Math.abs(r.savings - 6.5) < 1e-6);
+});
+
+test("summarizeTimings splits reading from writing and estimates time saved by reuse", () => {
+  const call = (input: number, cached: number, promptMs?: number, outputMs?: number) =>
+    ask({ usage_source: "provider", usage_input_tokens: input, usage_cached_input_tokens: cached, usage_output_tokens: 100, usage_prompt_ms: promptMs, usage_output_ms: outputMs });
+  const cold = call(1000, 0, 2000, 5000);
+  // One new token still costs 100 ms of overhead, so it must not count towards reading speed.
+  const warm = call(1, 999, 100, 5000);
+
+  const r = summarizeTimings([cold, warm, call(500, 0)]);
+  assert.equal(r?.calls, 2, "calls without timing are left out");
+  assert.equal(r?.avgPromptMs, 1050);
+  assert.equal(r?.avgOutputMs, 5000);
+  assert.equal(r?.promptTokensPerSecond, 500);
+  assert.equal(r?.outputTokensPerSecond, 20);
+  assert.equal(r?.estimatedMsSaved, 1998);
+  assert.ok(Math.abs(r!.promptShare - 2100 / 12100) < 1e-9);
+
+  assert.equal(summarizeTimings([warm])?.estimatedMsSaved, null);
+  assert.equal(summarizeTimings([call(500, 0)]), null);
+  assert.equal(summarizeTimings([cold], "another-session"), null);
 });
 
 test("computeMeasuredSavings ignores events without usage", () => {

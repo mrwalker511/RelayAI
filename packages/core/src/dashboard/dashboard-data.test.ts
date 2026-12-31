@@ -162,6 +162,17 @@ test("dashboard reports each health check and the recent trend", () => {
   assert.deepEqual(data.cache.measured?.recent.map((r) => r.share), [0.75]);
 });
 
+test("a call's details show reading and writing time only when recorded", () => {
+  const { cwd, log } = workspace();
+  const usage = { event: "ask", provider: "llama.cpp", usage_source: "provider", usage_input_tokens: 100 };
+  writeFileSync(log, line(usage) + line({ ...usage, usage_prompt_ms: 250, usage_output_ms: 4500 }));
+  const times = createDashboardSource({ cwd })().activity.map((a) => a.details.find((g) => g.title === "Time in the model")?.rows);
+  assert.deepEqual(times, [
+    [{ label: "Reading the prompt", value: "250 ms" }, { label: "Writing the answer", value: "4.5 s" }],
+    undefined
+  ]);
+});
+
 test("dashboard explains why a call failed and what to try", () => {
   const { cwd, log } = workspace();
   writeFileSync(log, line({ event: "ask", provider: "llama.cpp", provider_exit_code: 1, provider_failure: "unreachable" }));

@@ -297,117 +297,49 @@
         </div>
       </section>
       <div class="md">
-        <p>Resending your whole repository on every prompt costs money and defeats provider-side prompt caching. Relay wraps your existing provider command, builds deterministic prompt payloads from your repository state, and structures content into stable zones — plus git diffs instead of full resends — so that cache works across sessions instead of missing every time.</p>
-<p>Relay does <strong>not</strong> replace your model or coding agent. It gives them cleaner, repeatable, cache-optimized context.</p>
-<h3>Try it in 5 minutes, no account needed</h3>
-<pre><code class="language-bash">git clone https://github.com/mrwalker511/relayai.git RelayAI &amp;&amp; cd RelayAI
-pnpm install &amp;&amp; pnpm build
-relay() { node packages/cli/dist/index.js &quot;$@&quot;; }   # skip global linking for now
-relay init &amp;&amp; relay session start
-pnpm run bench
-</code></pre>
-<p>No API key, no provider CLI, no login — this runs Relay against its own repository and prints a five-turn session comparison. Look for the <strong>&quot;fewer effective input tokens&quot;</strong> line at the end (97–99% in our own runs); that&#39;s the number that matters. Full explanation in <a href="benchmarks.html">docs/BENCHMARKS.md</a>.</p>
-<table>
-<thead>
-<tr>
-<th>Need</th>
-<th>What Relay Provides</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>Lower repeated prompt cost</td>
-<td>Stable prompt zones designed for provider cache reuse</td>
-</tr>
-<tr>
-<td>Better continuity between sessions</td>
-<td>Compact semantic memory stored in <code>.relay/</code></td>
-</tr>
-<tr>
-<td>Smaller follow-up prompts</td>
-<td>Git-anchored diffs instead of resending full files</td>
-</tr>
-<tr>
-<td>Safer large-context usage</td>
-<td>Local token estimates, budget checks, and anomaly detection</td>
-</tr>
-<tr>
-<td>Provider flexibility</td>
-<td>Shell-based adapters for any CLI that reads stdin</td>
-</tr>
-<tr>
-<td>Native agent integration</td>
-<td>Read-only MCP server gives agents deterministic context via standard tool calls</td>
-</tr>
-</tbody></table>
-<h2>Benchmarks</h2>
-<p>First recorded results on this repository (5 fixed prompts, details and caveats in <a href="benchmarks.html">docs/BENCHMARKS.md</a>):</p>
+        <p>AI providers charge less for prompt text they have seen recently, but only when the start of the prompt is identical each time. This is called prompt caching. Relay builds your prompts so the stable parts always come first and the changing parts come last, which gives the cache the best chance to work.</p>
+<p>Relay is not a model or a coding agent. It prepares the context, then hands it to the tool you already use, such as Claude, Codex, or Ollama.</p>
+<p><strong>What you get</strong></p>
 <ul>
-<li><strong>Measured, live provider:</strong> 89.3% cache hit rate; $1.46 actual vs $5.34 uncached — <strong>72.7% saved</strong>, with 100% prefix stability across the session.</li>
-<li><strong>Synthetic, no API key</strong> (<code>pnpm run bench</code>): a five-turn session costs <strong>97.4–99.5% fewer</strong> effective input tokens than naively resending the repository every call.</li>
+<li><strong>Cache-friendly prompts:</strong> project rules and file lists stay in a fixed order at the start of every prompt.</li>
+<li><strong>Smaller follow-ups:</strong> Relay sends the git diff since your session started instead of whole files.</li>
+<li><strong>Token guardrails:</strong> local token estimates, with a warning, a confirmation step, and a hard limit.</li>
+<li><strong>Session memory:</strong> long history can be compacted into a short, structured summary.</li>
+<li><strong>Agent support:</strong> a read-only MCP server lets agents request the same context directly.</li>
 </ul>
-<hr>
 <h2>Install</h2>
-<p><strong>Requirements:</strong> Node.js 20+, git, pnpm 9 (<code>npm install -g pnpm</code>), and a model or coding-agent CLI that reads a prompt from stdin (Claude, Codex, Ollama, etc.).</p>
-<p>Relay installs from source (npm publication is pending). Clone, build, and link — after this, <code>relay</code> is a real command in any directory, no alias needed:</p>
-<pre><code class="language-bash">git clone https://github.com/mrwalker511/relayai.git RelayAI
+<p>You need Node.js 20 or later, git, and pnpm 9 (<code>npm install -g pnpm@9</code>). Relay is not on npm yet, so install it from source:</p>
+<pre><code class="language-bash">git clone https://github.com/mrwalker511/RelayAI.git
 cd RelayAI
-pnpm install &amp;&amp; pnpm build
-cd packages/cli &amp;&amp; pnpm link --global
+pnpm install
+pnpm build
+cd packages/cli
+pnpm link --global
 relay --help
 </code></pre>
-<p>If <code>pnpm link --global</code> reports <code>Unable to find the global bin directory</code>, run <code>pnpm setup</code> once, restart your shell, and re-run the link command.</p>
-<details>
-<summary>Prefer not to link globally? Use a shell alias instead.</summary><p>From the repository root:</p>
-<pre><code class="language-bash">alias relay=&quot;node $(pwd)/packages/cli/dist/index.js&quot;
-</code></pre>
-<p>Add the line to your shell profile (<code>~/.bashrc</code>, <code>~/.zshrc</code>) to make it permanent.</p>
-</details><hr>
+<p>If linking fails with <code>Unable to find the global bin directory</code>, run <code>pnpm setup</code>, restart your shell, and run <code>pnpm link --global</code> again. For other setup problems, see the <a href="user-installation-guide.html">installation guide</a>.</p>
 <h2>Quickstart</h2>
-<p>Run these commands inside any git repository you want Relay to manage:</p>
-<pre><code class="language-bash">relay init                               # create .relay/ with config and memory files
-relay doctor                             # verify workspace readiness
-relay session start                      # anchor context to the current git SHA
-relay ask &quot;Summarize the active diff&quot;    # print the assembled, cache-optimized payload
-
-# wire up to your provider
-relay ask &quot;Review this diff&quot; --provider claude   # pipe payload to the claude CLI
-
-# tab completion (optional)
-source &lt;(relay completion bash)          # or zsh / fish
+<p><strong>1. Set up Relay in your project.</strong> Run this inside any git repository with at least one commit:</p>
+<pre><code class="language-bash">relay init
+relay session start
+relay doctor
 </code></pre>
-<p>Without <code>--provider</code>, <code>relay ask</code> prints the payload between <code>---BEGIN RELAY PAYLOAD---</code> and <code>---END RELAY PAYLOAD---</code> so you can inspect exactly what would be sent. Add <code>--measure</code> to track real token savings, <code>relay gc run</code> to compact history, and <code>relay audit</code> to inspect the event log.</p>
-<p>For a complete walkthrough including provider setup, see <a href="user-installation-guide.html"><code>docs/USER_INSTALLATION_GUIDE.md</code></a>.</p>
-<h3>See it work with a real provider (optional — requires an OpenAI Codex account)</h3>
-<pre><code class="language-bash">pnpm install &amp;&amp; pnpm build
-./examples/sample-project/try-relay.sh
-</code></pre>
-<p>This runs RelayAI against the bundled <a href="examples/sample-project">sample project</a> using the real OpenAI Codex CLI as the measured provider, and prints <strong>measured</strong> token savings building up across calls. It requires the <a href="https://github.com/openai/codex"><code>codex</code></a> CLI on your PATH and <code>codex login</code> (it makes real Codex calls) — if you don&#39;t have Codex set up, the no-account <code>pnpm run bench</code> command above shows the same mechanics without any external dependency. The annotated version is in <a href="walkthrough.html"><code>docs/WALKTHROUGH.md</code></a>.</p>
-<hr>
-<h2>Everyday Commands</h2>
-<pre><code class="language-bash">relay doctor                                      # verify Relay readiness
-relay session start                               # anchor context to the current git SHA
-relay ask &quot;Review the active diff&quot;                # print a Relay payload
-relay ask &quot;Review the active diff&quot; --provider default  # send to configured provider
-relay diff                                        # inspect the session delta
-relay context inspect                             # inspect prompt-construction state
-relay tokens inspect                              # inspect token usage by zone
-relay cache inspect                               # inspect cache-relevant prefix metadata
-relay ask &quot;...&quot; --provider codex --measure        # capture the provider&#39;s real token usage
-relay savings --input-cost-per-million 3          # report measured + projected cache savings
-relay gc preview                                  # preview semantic memory compaction
-relay gc run                                      # compact session history
-relay mcp                                         # expose Relay context to MCP agents
-</code></pre>
-<p>See <a href="commands.html"><code>docs/COMMANDS.md</code></a> for the full command reference.</p>
-<h3>Estimated vs. measured savings</h3>
-<p>Relay distinguishes two kinds of numbers, and labels them as such:</p>
+<p><code>init</code> creates a local <code>.relay/</code> folder, <code>session start</code> records the current commit as the baseline, and <code>doctor</code> checks the setup. Warnings about a missing provider are expected until step 4.</p>
+<p><strong>2. Describe your project.</strong> Fill in these two files. Relay includes them in every prompt:</p>
 <ul>
-<li><strong>Estimated</strong> — local token math from the bundled tokenizer (<code>relay tokens inspect</code>, <code>relay cache inspect</code>, <code>pnpm run compare</code>). Useful and offline, but a model of cost, not a bill. <code>compare</code> shows both the first-call (cold-cache) size and the amortized repeat-call (warm-cache) cost, because savings accrue on repeat calls — a single call on a small repo can cost <em>more</em>.</li>
-<li><strong>Measured</strong> — the provider&#39;s actual reported usage. <code>relay ask --measure</code> captures it (e.g. Claude&#39;s <code>cache_read_input_tokens</code>) into the audit ledger; <code>relay usage record</code> ingests it for providers that don&#39;t emit it; <code>relay savings</code> then reports real cost vs a no-cache baseline (cache-creation surcharge and output included). Even without measured usage, <code>relay savings</code> grounds its projection in the <strong>measured prefix-stability rate</strong> from your call history rather than a guess.</li>
+<li><code>.relay/memory/project-rules.md</code>: coding conventions and rules</li>
+<li><code>.relay/memory/architecture-notes.md</code>: key design decisions</li>
 </ul>
-<hr>
-<h2>How It Works</h2>
-<p>Relay assembles every outbound prompt in three ordered zones:</p>
+<p>Then run <code>relay session start</code> again so the baseline includes them.</p>
+<p><strong>3. Preview a prompt.</strong> This prints exactly what would be sent. Nothing leaves your machine:</p>
+<pre><code class="language-bash">relay ask &quot;Review my current changes&quot;
+</code></pre>
+<p><strong>4. Send it to a provider.</strong> The provider&#39;s CLI must be installed and signed in:</p>
+<pre><code class="language-bash">relay ask &quot;Review my current changes&quot; --provider claude
+</code></pre>
+<p>Built-in providers are <code>claude</code>, <code>codex</code>, <code>openai</code>, <code>copilot</code>, <code>aider</code>, <code>llm</code>, and <code>local</code> (Ollama). To choose a default or add your own, see <a href="provider-adapters.html">provider setup</a>.</p>
+<h2>How it works</h2>
+<p>Every prompt has three zones, always in the same order:</p>
 <div class="zones" aria-label="Prompt zone layout diagram">
   <div class="zone" style="--i:0">
     <div class="zone-head"><span class="zone-name">STATIC_BLOCK</span><span class="zone-note">stable across requests</span></div>
@@ -424,104 +356,141 @@ relay mcp                                         # expose Relay context to MCP 
   <div class="zone-arrow" aria-hidden="true">&darr;</div>
   <div class="zone-provider">configured provider CLI <span class="zone-note">(stdin)</span></div>
 </div>
-<p>The stable zones come first so provider caches hit on repeat calls. Volatile data goes last so it never busts the cached prefix. Relay also records a base git SHA at session start — follow-up prompts include only the diff since that base, not the whole repository.</p>
-<hr>
-<h2>MCP Integration</h2>
-<p>Relay can run as a local, read-only MCP context server so any MCP-compatible agent (Claude Code, Cursor, Windsurf, Continue, etc.) can request deterministic, cache-optimized project context without leaving its normal workflow.</p>
-<pre><code class="language-bash">relay mcp   # starts the MCP stdio server over stdio transport
+<p>The first two zones form the part a provider can cache. They change only when your rules, memory, or file list change. See <a href="architecture.html">Architecture</a> for details.</p>
+<h2>Common commands</h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>relay session start</code></td>
+<td>Start a session from the current commit</td>
+</tr>
+<tr>
+<td><code>relay ask &quot;&lt;prompt&gt;&quot;</code></td>
+<td>Print the assembled prompt</td>
+</tr>
+<tr>
+<td><code>relay ask &quot;&lt;prompt&gt;&quot; --provider &lt;name&gt;</code></td>
+<td>Send the prompt to a provider</td>
+</tr>
+<tr>
+<td><code>relay ask &quot;&lt;prompt&gt;&quot; --provider &lt;name&gt; --measure</code></td>
+<td>Send it and record the provider&#39;s reported token usage</td>
+</tr>
+<tr>
+<td><code>relay diff</code></td>
+<td>Show changes since the session started</td>
+</tr>
+<tr>
+<td><code>relay tokens inspect</code></td>
+<td>Show token counts for each zone</td>
+</tr>
+<tr>
+<td><code>relay cache inspect</code></td>
+<td>Check whether the cacheable part is stable</td>
+</tr>
+<tr>
+<td><code>relay savings --input-cost-per-million &lt;price&gt;</code></td>
+<td>Report measured and projected savings</td>
+</tr>
+<tr>
+<td><code>relay gc preview</code></td>
+<td>Preview the compacted session memory</td>
+</tr>
+<tr>
+<td><code>relay gc run</code></td>
+<td>Compact session memory</td>
+</tr>
+</tbody></table>
+<p>The <code>gc</code> commands send your session history to the configured model, so set a default provider or a <code>gc.command</code> first. See the <a href="commands.html">command reference</a> and <a href="configuration.html">configuration reference</a> for everything else.</p>
+<h2>Use Relay with a coding agent</h2>
+<p>Relay includes a read-only server for MCP (Model Context Protocol), a standard way for agents to call outside tools. Your agent starts it with:</p>
+<pre><code class="language-bash">relay mcp
 </code></pre>
-<p>Once connected, the agent has access to six read-only tools: <code>get_prompt_payload</code>, <code>get_project_context</code>, <code>get_git_delta</code>, <code>get_semantic_state</code>, <code>get_token_budget</code>, and <code>inspect_context_health</code>. The payload tool returns content blocks with <code>cache_control</code> hints so Anthropic-hosted models can cache stable context across repeated calls.</p>
-<p>See <a href="mcp.html"><code>docs/MCP.md</code></a> for host configuration, the full tool reference, recommended agent workflow, and troubleshooting.</p>
-<hr>
+<p>It gives the agent tools for the project context, git changes, session memory, and token budget. See the <a href="mcp.html">MCP guide</a> for setup and the full tool list.</p>
+<h2>Benchmarks</h2>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Result</th>
+<th>Compared with</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Live provider, 7 calls</td>
+<td>72.7% lower cost, 89.3% cache hit rate</td>
+<td>The same calls priced with no caching</td>
+</tr>
+<tr>
+<td>Synthetic, 5 turns</td>
+<td>97.4% to 99.5% fewer effective input tokens</td>
+<td>Resending the whole repository every turn</td>
+</tr>
+</tbody></table>
+<p>These are early results from one repository. The live test had no control run without Relay, and the provider CLI does its own caching, so 72.7% is <strong>not</strong> the saving Relay adds on its own. See <a href="benchmarks.html">Benchmarks</a> for the method and all caveats.</p>
+<p>To run the synthetic test yourself, with no account or API key, run this from the RelayAI folder:</p>
+<pre><code class="language-bash">relay init
+relay session start
+pnpm run bench
+</code></pre>
+<h2>Known limitations</h2>
+<ul>
+<li><strong>New files are not included until git knows about them.</strong> Run <code>git add &lt;file&gt;</code> first.</li>
+<li><strong>The MCP server omits very large diffs</strong> (over about 1 MB) and reports no changes. <code>relay ask</code> summarizes them instead.</li>
+<li><strong>Session history stores your prompts, not the model&#39;s replies</strong>, which limits what <code>relay gc run</code> can summarize.</li>
+</ul>
 <h2>Documentation</h2>
 <table>
 <thead>
 <tr>
-<th>Document</th>
-<th>Purpose</th>
+<th>Guide</th>
+<th>Read it for</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><a href="walkthrough.html"><code>docs/WALKTHROUGH.md</code></a></td>
-<td>Hands-on walkthrough proving measured savings on the sample project with real OpenAI Codex</td>
+<td><a href="user-installation-guide.html">Installation guide</a></td>
+<td>Full setup, daily workflow, troubleshooting</td>
 </tr>
 <tr>
-<td><a href="user-installation-guide.html"><code>docs/USER_INSTALLATION_GUIDE.md</code></a></td>
-<td>Setup, provider configuration, daily workflow, and troubleshooting</td>
+<td><a href="walkthrough.html">Walkthrough</a></td>
+<td>A worked example with real token counts (needs a Codex account)</td>
 </tr>
 <tr>
-<td><a href="getting-started.html"><code>docs/GETTING_STARTED.md</code></a></td>
-<td>Short local development quick start</td>
+<td><a href="commands.html">Commands</a></td>
+<td>Every command and option</td>
 </tr>
 <tr>
-<td><a href="commands.html"><code>docs/COMMANDS.md</code></a></td>
-<td>Full CLI command reference</td>
+<td><a href="configuration.html">Configuration</a></td>
+<td>Every setting in <code>.relay/config.json</code></td>
 </tr>
 <tr>
-<td><a href="configuration.html"><code>docs/CONFIGURATION.md</code></a></td>
-<td><code>.relay/config.json</code> schema reference</td>
+<td><a href="provider-adapters.html">Providers</a></td>
+<td>Connecting a model or agent CLI</td>
 </tr>
 <tr>
-<td><a href="provider-adapters.html"><code>docs/PROVIDER_ADAPTERS.md</code></a></td>
-<td>Provider command examples and adapter design</td>
+<td><a href="mcp.html">MCP</a></td>
+<td>Connecting an agent directly</td>
 </tr>
 <tr>
-<td><a href="mcp.html"><code>docs/MCP.md</code></a></td>
-<td>MCP server setup, tool reference, agent workflow, and troubleshooting</td>
-</tr>
-<tr>
-<td><a href="architecture.html"><code>docs/ARCHITECTURE.md</code></a></td>
-<td>Context construction architecture and module reference</td>
-</tr>
-<tr>
-<td><a href="agents.html"><code>AGENTS.md</code></a></td>
-<td>Coding agent guidance, Codex integration, and hook documentation</td>
-</tr>
-<tr>
-<td><a href="https://github.com/mrwalker511/RelayAI/blob/main/.github/copilot-instructions.md"><code>.github/copilot-instructions.md</code></a></td>
-<td>GitHub Copilot workspace instructions</td>
+<td><a href="architecture.html">Architecture</a></td>
+<td>How Relay is built</td>
 </tr>
 </tbody></table>
-<hr>
-<h2>Repository Structure</h2>
-<pre><code>RelayAI/
-├── packages/
-│   ├── core/       # Context engine, token guardrails, git delta logic, semantic memory
-│   └── cli/        # Commander.js router and MCP stdio server
-├── docs/           # Architecture, command reference, MCP guide, walkthrough
-├── examples/
-│   ├── sample-project/   # Runnable demo project + try-relay.sh (real OpenAI Codex)
-│   └── *.example.json    # Example config and semantic state files
-├── .github/
-│   └── copilot-instructions.md   # GitHub Copilot workspace instructions
-├── .codex/
-│   └── hooks.json                # OpenAI Codex lifecycle hooks
-├── .claude/
-│   └── settings.json             # Claude Code lifecycle hooks
-├── AGENTS.md       # Coding agent guidance (also serves as Codex AGENTS.md)
-└── README.md
-</code></pre>
-<hr>
 <h2>Development</h2>
-<p>To work on Relay itself, see <a href="getting-started.html"><code>docs/GETTING_STARTED.md</code></a>. During development, run the CLI via <code>pnpm dev</code> instead of the linked command so changes take effect without rebuilding:</p>
-<pre><code class="language-bash">pnpm dev --help
-pnpm dev ask &quot;test prompt&quot;
+<pre><code class="language-bash">pnpm install     # install dependencies
+pnpm build       # compile all packages
+pnpm test        # build, then run all tests
+pnpm run ci      # build, type-check, test, and check packaging
+pnpm dev --help  # run the CLI from source
 </code></pre>
-<p>Common workspace scripts:</p>
-<pre><code class="language-bash">pnpm install        # install all workspace dependencies
-pnpm build          # compile all packages
-pnpm typecheck      # type-check without emitting
-pnpm test           # run tests
-pnpm run coverage   # run tests with coverage report
-pnpm dev            # run CLI via tsx without building
-pnpm run ci         # full CI: build + typecheck + test + pack:check
-pnpm pack:check     # validate package artifacts (dry run)
-</code></pre>
-<p>Filter commands to a single package:</p>
-<pre><code class="language-bash">pnpm --filter @relay-cache/core build
-pnpm --filter @relay-cache/cli dev
-</code></pre>
-<p>CI runs on every push and pull request to <code>main</code>. The pipeline runs <code>build</code>, <code>typecheck</code>, <code>test</code>, and <code>pack:check</code> on Node.js 20 and 22.</p>
+<p>The code is split into <code>packages/core</code> (the context engine) and <code>packages/cli</code> (the <code>relay</code> command and MCP server). See <a href="getting-started.html">Getting started</a> for local development, <a href="contributing.html">CONTRIBUTING.md</a> before opening a pull request, and <a href="security.html">SECURITY.md</a> to report a vulnerability.</p>
+<h2>License</h2>
+<p><a href="LICENSE">MIT</a></p>
 
       </div>
       </div>

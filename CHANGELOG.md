@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- README: rewritten with a shorter structure, a step-by-step quickstart, clearer benchmark context, and a known limitations section
 - `pnpm run bench` now fails on an uninitialized workspace, an invalid config, or an empty corpus instead of printing numbers; counts every tracked source file (previously capped at 500 paths); and reports the commit and context mode. CI runs it as a smoke test.
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
@@ -14,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- CI: applied the `@types/node` 26.6.4 update to both `package.json` and `pnpm-lock.yaml`. A merge from `main` into the Dependabot branch had dropped the manifest half, which broke `pnpm install --frozen-lockfile`
 - CI: matched the `tsx` specifier in `package.json` to `pnpm-lock.yaml` so `pnpm install --frozen-lockfile` passes again
 - CI: realigned `@types/node`, `tsx`, and `typescript` specifiers in `package.json` with `pnpm-lock.yaml` — a bad merge resolution on the July dependabot PRs dropped the manifest bumps and broke `pnpm install --frozen-lockfile`
 - CI/publish: the `pnpm audit` step is temporarily non-blocking — npm retired the legacy audit endpoint on 2026-07-15 and every `pnpm audit` call now fails with HTTP 410 until pnpm migrates to the bulk advisory endpoint (pnpm/pnpm#11265)

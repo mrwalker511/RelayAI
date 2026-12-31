@@ -111,7 +111,52 @@ test("dashboard data never includes prompts, diffs, files or memory", () => {
   const { cwd, log } = workspace();
   writeFileSync(join(cwd, "app.ts"), "const SECRET_FILE_TEXT = 1;\n");
   writeFileSync(join(cwd, ".relay", "memory", "semantic-state.json"), "SECRET_STATE_TEXT {");
-  writeFileSync(log, line({ event: "ask", prompt: "SECRET_PROMPT_TEXT", diff: "SECRET_DIFF_TEXT" }));
+  writeFileSync(log, line({ event: "ask", prompt: "SECRET_PROMPT_TEXT", diff: "SECRET_DIFF_TEXT" }) + line({ event: "gc_run", command: "SECRET_COMMAND" }));
   const data = createDashboardSource({ cwd })();
   assert.doesNotMatch(JSON.stringify(data), /SECRET_/);
+});
+
+const detail = (groups: Array<{ title: string; rows: Array<{ label: string; value: string }> }>, title: string) =>
+  Object.fromEntries(groups.find((g) => g.title === title)?.rows.map((r) => [r.label, r.value]) ?? []);
+
+test("dashboard groups the details of a measured call", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({
+    event: "ask", route: "provider", provider: "llama.cpp", model: null, provider_exit_code: 0, duration_ms: 1500, prompt_chars: 42,
+    usage_source: "provider", usage_input_tokens: 100, usage_cached_input_tokens: 900, usage_cache_creation_tokens: 0, usage_output_tokens: 12,
+    static_block_tokens: 435, state_layer_tokens: 500, dynamic_input_tokens: 65, budget_tokens: 1000, budget_status: "ok",
+    prefix_stable: true, prefix_hash: "a".repeat(64)
+  }));
+  const { id, details } = createDashboardSource({ cwd, inputCostPerMillion: 10 })().activity[0];
+  assert.match(id, /ask/);
+  assert.deepEqual(detail(details, "Call"), {
+    Provider: "llama.cpp", Model: "Provider default", Route: "Sent to a provider", Outcome: "Succeeded", Duration: "1.5 s",
+    "Your prompt": "42 characters, text not logged"
+  });
+  assert.deepEqual(detail(details, "Tokens used"), {
+    "Input, total": "1,000", "Reused from cache": "900", "Newly read": "100", Answer: "12", "Share reused": "90%"
+  });
+  assert.equal(detail(details, "Cost")["Saved at $10 per million"], "$0.0081");
+  assert.equal(detail(details, "Context").Total, "1,000");
+  assert.equal(detail(details, "Stable part")["Prefix hash"], "a".repeat(64));
+  assert.equal(details.find((g) => g.title === "Tokens used")?.basis, "measured");
+});
+
+test("dashboard details leave out what an entry does not record", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({ event: "mcp_call", tool: "get_token_budget", ok: false, duration_ms: 20 }) + line({ event: "session_end" }));
+  const [ended, call] = createDashboardSource({ cwd })().activity;
+  assert.deepEqual(ended.details.map((g) => g.title), ["Session"]);
+  assert.deepEqual(call.details.map((g) => g.title), ["Call", "Session"]);
+  assert.equal(detail(call.details, "Call").Outcome, "Failed");
+});
+
+test("dashboard reports each health check and the recent trends", () => {
+  const { cwd, log } = workspace();
+  writeFileSync(log, line({ event: "ask", budget_tokens: 10 })
+    + line({ event: "ask", budget_tokens: 20, usage_source: "provider", usage_input_tokens: 5, usage_cached_input_tokens: 15 }));
+  const data = createDashboardSource({ cwd })();
+  assert.deepEqual(data.checks.map((c) => c.id), ["config", "token_budget", "git_delta", "session", "prefix", "semantic_state"]);
+  assert.deepEqual(data.context?.recent.map((r) => r.tokens), [10, 20]);
+  assert.deepEqual(data.cache.measured?.recent.map((r) => r.share), [0.75]);
 });

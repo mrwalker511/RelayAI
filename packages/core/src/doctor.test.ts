@@ -117,3 +117,15 @@ test("runRelayDoctor warns for missing provider and GC commands", () => {
   assert.equal(report.checks.find((check) => check.id === "provider_command")?.status, "warning");
   assert.equal(report.checks.find((check) => check.id === "gc_command")?.status, "warning");
 });
+
+test("runRelayDoctor recognizes built-in providers and gc routing without provider.commands", () => {
+  const cwd = tempGitWorkspace();
+  const statuses = (config: Partial<typeof DEFAULT_RELAY_CONFIG>) => {
+    initRelay(cwd, { ...DEFAULT_RELAY_CONFIG, ...config });
+    const { checks } = runRelayDoctor(cwd);
+    return ["provider_command", "gc_command"].map((id) => checks.find((check) => check.id === id)?.status);
+  };
+
+  assert.deepEqual(statuses({ provider: { default: "llama.cpp" } }), ["ok", "ok"]);
+  assert.deepEqual(statuses({ provider: { default: "missing" }, routing: { gc: "llama.cpp" } }), ["warning", "ok"]);
+});

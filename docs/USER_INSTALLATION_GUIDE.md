@@ -196,7 +196,7 @@ For unattended automation (e.g. CI pipelines) where you control the prompt conte
 }
 ```
 
-For more provider configurations (Ollama, Copilot, multi-provider), see [`docs/PROVIDER_ADAPTERS.md`](PROVIDER_ADAPTERS.md).
+For more provider configurations (llama.cpp, Ollama, Copilot, multi-provider), see [`docs/PROVIDER_ADAPTERS.md`](PROVIDER_ADAPTERS.md).
 
 Validate the configuration:
 

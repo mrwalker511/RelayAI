@@ -47,7 +47,7 @@ Without a provider, Relay prints the assembled payload between `---BEGIN RELAY P
 | `--staged` | Use staged diff instead of the full session diff. |
 | `--diff-mode <mode>` | Diff rendering: `full`, `summarized`, or `auto` (default). `auto` summarizes diffs above 8 000 tokens. |
 | `--include-timestamp` | Include ISO timestamp in the `DYNAMIC_INPUT` zone. |
-| `--measure` | Capture the provider's reported token usage into the audit ledger for **measured** savings. Tees provider stdout (you still see it) and parses usage; the `claude` builtin auto-adds `--output-format json` and the `codex` builtin auto-adds `--json`. Codex reports `input_tokens` inclusive of cached, which Relay normalizes to uncached input. Providers that don't emit parseable usage (e.g. Copilot): record it with `relay usage record`. |
+| `--measure` | Capture the provider's reported token usage into the audit ledger for **measured** savings. Tees provider stdout (you still see it) and parses usage; the `claude` builtin auto-adds `--output-format json` and the `codex` and `llama.cpp` builtins auto-add `--json`. Codex reports `input_tokens` inclusive of cached, which Relay normalizes to uncached input. Providers that don't emit parseable usage (e.g. Copilot): record it with `relay usage record`. |
 
 Every `relay ask` also writes per-call ledger fields to the audit log — `prefix_hash`, per-zone token counts, the `tokenizer` used, and `prefix_stable` (whether the cacheable prefix matched the previous call). These power `relay savings`.
 

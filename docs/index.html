@@ -298,7 +298,7 @@
       </section>
       <div class="md">
         <p>AI providers charge less for prompt text they have seen recently, but only when the start of the prompt is identical each time. This is called prompt caching. Relay builds your prompts so the stable parts always come first and the changing parts come last, which gives the cache the best chance to work.</p>
-<p>Relay is not a model or a coding agent. It prepares the context, then hands it to the tool you already use, such as Claude, Codex, or Ollama.</p>
+<p>Relay is not a model or a coding agent. It prepares the context, then hands it to the tool you already use, such as Claude, Codex, or a local model through llama.cpp.</p>
 <p><strong>What you get</strong></p>
 <ul>
 <li><strong>Cache-friendly prompts:</strong> project rules and file lists stay in a fixed order at the start of every prompt.</li>
@@ -337,7 +337,7 @@ relay doctor
 <p><strong>4. Send it to a provider.</strong> The provider&#39;s CLI must be installed and signed in:</p>
 <pre><code class="language-bash">relay ask &quot;Review my current changes&quot; --provider claude
 </code></pre>
-<p>Built-in providers are <code>claude</code>, <code>codex</code>, <code>openai</code>, <code>copilot</code>, <code>aider</code>, <code>llm</code>, and <code>local</code> (Ollama). To choose a default or add your own, see <a href="provider-adapters.html">provider setup</a>.</p>
+<p>Built-in providers are <code>claude</code>, <code>codex</code>, <code>openai</code>, <code>copilot</code>, <code>aider</code>, <code>llm</code>, <code>llama.cpp</code> (a running <code>llama-server</code>), and <code>local</code> (Ollama). To choose a default or add your own, see <a href="provider-adapters.html">provider setup</a>.</p>
 <h2>How it works</h2>
 <p>Every prompt has three zones, always in the same order:</p>
 <div class="zones" aria-label="Prompt zone layout diagram">

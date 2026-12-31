@@ -1,11 +1,14 @@
 export interface ProviderResult {
   exitCode: number;
-  /** Buffered provider stdout, present only when sendPrompt was called with { capture: true }. */
+  /**
+   * Text to parse usage from, present only when sendPrompt was called with
+   * { capture: true }: the provider's stdout, or its separate usage report.
+   */
   capturedOutput?: string;
 }
 
 export interface SendPromptOptions {
-  /** Capture (and tee) the provider's stdout so usage metadata can be parsed. */
+  /** Capture the provider's usage metadata. The user still sees its stdout in real time. */
   capture?: boolean;
 }
 

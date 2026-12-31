@@ -67,6 +67,24 @@ test("does not load unrelated branches", () => {
   }
 });
 
+test("a diff loads the git branch only when its paths or content are about git", () => {
+  const dir = makeTempContextDir();
+  try {
+    writeFileSync(join(dir, "branches", "git.md"), "# Git Delta Details");
+    const branchesFor = (path: string, line: string) => Object.keys(loadHierarchicalContext({
+      contextDir: dir,
+      prompt: "hello",
+      gitDiff: `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,1 @@\n+${line}\n`,
+    }).branches);
+
+    assert.deepEqual(branchesFor("notes.txt", "a shopping list"), []);
+    assert.deepEqual(branchesFor("src/git/run.ts", "a shopping list"), ["git"]);
+    assert.deepEqual(branchesFor("notes.txt", "undo the last commit"), ["git"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("respects maxBranches cap", () => {
   const dir = makeTempContextDir();
   try {

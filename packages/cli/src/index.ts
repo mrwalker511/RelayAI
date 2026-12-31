@@ -50,6 +50,12 @@ import {
 } from "@relay-cache/core";
 import type { RelayConfig, StaticBlockInput, TokenEstimateOptions, ProviderUsage, ZoneTokenReport } from "@relay-cache/core";
 
+// A reader that leaves early (e.g. `relay ask ... | head`) is not an error, and
+// must not stop Relay from recording the call.
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") throw error;
+});
+
 const program = new Command();
 const _pkgDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const _pkgVersion = (JSON.parse(readFileSync(join(_pkgDir, "package.json"), "utf8")) as { version: string }).version;
@@ -405,7 +411,7 @@ program.command("ask")
   .option("--staged", "Use staged diff instead of full session diff")
   .option("--diff-mode <mode>", "Diff rendering mode: full | summarized | auto (default: auto)")
   .option("--include-timestamp", "Include ISO timestamp in dynamic input zone")
-  .option("--measure", "Capture provider usage for measured savings (auto-adds --output-format json for claude, --json for codex and llama.cpp)")
+  .option("--measure", "Capture provider usage for measured savings (auto-adds --output-format json for claude, --json for codex)")
   .action(async (prompt: string, options: { provider?: string; model?: string; dryRun?: boolean; staged?: boolean; diffMode?: "full" | "summarized" | "auto"; includeTimestamp?: boolean; measure?: boolean }) => {
     ensureRelayDir();
 

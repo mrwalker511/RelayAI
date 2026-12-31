@@ -55,7 +55,9 @@ export function loadHierarchicalContext(opts: LoadContextOptions): HierarchicalC
     ? readFileSync(trunkPath, "utf8")
     : "<!-- trunk.md not found: run `relay context build` to generate hierarchical context -->";
 
-  const probe = `${prompt}\n${gitDiff}`;
+  // Every file section starts with "diff --git", which would match the git
+  // domain on any change. Drop the marker but keep the paths, which are a real signal.
+  const probe = `${prompt}\n${gitDiff.replace(/^diff --\S+ /gm, "")}`;
   const domains = detectRelevantDomains(probe, maxBranches);
 
   const branchesDir = join(contextDir, "branches");

@@ -111,6 +111,13 @@ test("ShellProvider delivers {prompt} as a substituted argv element, not via std
   assert.equal(result.capturedOutput, payload);
 });
 
+test("ShellProvider treats a provider stopped by a closed pipe as finished, not failed", async () => {
+  const stoppedBy = (signal: string) =>
+    new ShellProvider("sh", "sh", ["-c", `kill -${signal} $$`]).sendPrompt("");
+  assert.equal((await stoppedBy("PIPE").catch(() => ({ exitCode: -1 }))).exitCode, 0);
+  await assert.rejects(() => stoppedBy("TERM"), /terminated by a signal/);
+});
+
 test("ShellProvider.sendPrompt rejects when command is not found", async () => {
   const provider = new ShellProvider("nonexistent", "relay-nonexistent-command-xyz", []);
   await assert.rejects(() => provider.sendPrompt("test"), /not found in PATH/);

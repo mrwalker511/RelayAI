@@ -1,12 +1,15 @@
 /**
  * Runs as its own process for the built-in "llama.cpp" provider: reads the
  * Relay payload from stdin, sends it to a running llama-server, and streams the
- * answer to stdout. With --json it prints one object holding the answer and
- * token usage instead, which `relay ask --measure` reads.
+ * answer to stdout. With --report-usage it also writes token usage as JSON to
+ * file descriptor 3, a private pipe that `relay ask --measure` reads.
  *
  * Environment: LLAMA_API_URL (default http://localhost:8080), LLAMA_API_KEY and
  * LLAMA_MODEL (both optional).
  */
+import { writeSync } from "node:fs";
+
+const USAGE_FD = 3;
 
 interface StreamEvent {
   error?: { message?: string };
@@ -71,7 +74,14 @@ async function connect(url: string, payload: string): Promise<Response> {
 }
 
 async function main(): Promise<void> {
-  const asJson = process.argv.includes("--json");
+  const reportUsage = process.argv.includes("--report-usage");
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+    // The reader left early (e.g. `| head`), which is not a failure. Stop here,
+    // unless usage was asked for: the server only sends that at the end.
+    if (!reportUsage) process.exit(0);
+  });
+
   const url = (process.env.LLAMA_API_URL || "http://localhost:8080").replace(/\/+$/, "");
   const response = await connect(url, await readStdin());
 
@@ -94,27 +104,23 @@ async function main(): Promise<void> {
     if (event.error) throw new Error(`llama-server failed: ${event.error.message ?? "unknown error"}`);
     const choice = event.choices?.[0];
     const text = choice?.delta?.content ?? "";
-    if (text && !asJson) process.stdout.write(text);
+    if (text) process.stdout.write(text);
     content += text;
     if (choice?.delta?.reasoning_content) sawReasoning = true;
     finishReason = choice?.finish_reason ?? finishReason;
     usage = event.usage ?? usage;
   }
 
-  if (asJson) {
-    process.stdout.write(`${JSON.stringify({
-      content,
+  if (content && !content.endsWith("\n")) process.stdout.write("\n");
+  if (reportUsage && usage) {
+    writeSync(USAGE_FD, JSON.stringify({
       // Same field names as Codex, whose input_tokens also include cached ones.
-      ...(usage ? {
-        usage: {
-          input_tokens: usage.prompt_tokens ?? 0,
-          cached_input_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
-          output_tokens: usage.completion_tokens ?? 0,
-        },
-      } : {}),
-    })}\n`);
-  } else if (content && !content.endsWith("\n")) {
-    process.stdout.write("\n");
+      usage: {
+        input_tokens: usage.prompt_tokens ?? 0,
+        cached_input_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+        output_tokens: usage.completion_tokens ?? 0,
+      },
+    }));
   }
 
   if (!finishReason) throw new Error("llama-server closed the connection before finishing its answer.");

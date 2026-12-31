@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { readRelayWorkspace } from "@relay-cache/core";
 import { createRelayMcpServer } from "./mcp-server.js";
 
 const distDir = dirname(fileURLToPath(import.meta.url));
@@ -1042,3 +1043,44 @@ test("relay mcp tool calls still succeed when the audit log cannot be written", 
     assert.match(result.content[0].text, /"budget"/);
   });
 });
+
+for (const hierarchical of [false, true]) {
+  test(`every command agrees with the session baseline (hierarchical: ${hierarchical})`, { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+    const cwd = tempGitWorkspace();
+    const git = (...args: string[]) => spawnSync("git", ["-c", "user.email=relay@example.test", "-c", "user.name=Relay Test", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+    git("commit", "-m", "init");
+    const run = (...args: string[]) => {
+      const { result } = runRelay(args, cwd);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    run("init");
+    mkdirSync(join(cwd, ".relay", "context"), { recursive: true });
+    writeFileSync(join(cwd, ".relay", "context", "trunk.md"), "# Trunk\n");
+    writeFileSync(join(cwd, ".relay", "sigmap.md"), "# Sigmap\n");
+    const configPath = join(cwd, ".relay", "config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as { context: { hierarchical: boolean } };
+    config.context.hierarchical = hierarchical;
+    writeFileSync(configPath, JSON.stringify(config));
+    // Saved memory as left by `relay gc run`: it reorders the file index and gets trimmed.
+    writeFileSync(join(cwd, ".relay", "memory", "semantic-state.json"), JSON.stringify({
+      current_goal: "ship",
+      runtime_errors: [],
+      verified_hypotheses: [],
+      rejected_hypotheses: [],
+      next_actions: ["edit src/app.ts"],
+      code_changes: ["changed deleted.ts"],
+    }));
+
+    run("session", "start");
+    const baseline = (JSON.parse(readFileSync(join(cwd, ".relay", "session.json"), "utf8")) as { prefix_hash: string }).prefix_hash;
+
+    assert.ok(run("cache", "fingerprint").includes(baseline));
+    assert.equal((JSON.parse(run("context", "inspect")) as { prefix: { matches_session: boolean } }).prefix.matches_session, true);
+    run("ask", "hello");
+    const lastEvent = JSON.parse(readFileSync(join(cwd, ".relay", "audit.log"), "utf8").trim().split("\n").at(-1) ?? "{}") as { event: string; prefix_hash: string };
+    assert.equal(lastEvent.event, "ask");
+    assert.equal(lastEvent.prefix_hash, baseline);
+    assert.equal(readRelayWorkspace({ cwd }).prefix.current_hash, baseline);
+  });
+}

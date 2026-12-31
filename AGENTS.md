@@ -10,7 +10,7 @@ This file is read automatically by OpenAI Codex as the repository's agent instru
 
 | Hook | Trigger | Commands |
 |------|---------|----------|
-| `SessionStart` | When a Codex session begins | `relay session start` — anchors context to the current git SHA<br>`pnpm sigmap` — regenerates the structural signature map |
+| `SessionStart` | When a Codex session begins | `pnpm sigmap` — regenerates the structural signature map, then `relay session start` — anchors context to the current git SHA (in this order, because the map is part of the recorded prefix) |
 | `Stop` | When a Codex session ends | `relay gc run` — compacts verbose session history into `SemanticState` |
 | `PostToolUse` | After `write_file` or `apply_patch` | `pnpm sigmap` — keeps the signature map current after file changes |
 
@@ -85,7 +85,7 @@ Generate the initial context files with `relay context build`. This reads `docs/
 
 ### Async git operations (`packages/core/src/git/`)
 
-`getGitDiffSinceAsync` and `buildPrioritizedFileIndexAsync` run `git diff` and `git ls-files` concurrently via `Promise.all` in the `relay ask` handler, avoiding sequential subprocess blocking. Sync variants remain available for contexts where async is not needed.
+`relay ask` starts `getGitDiffSinceAsync` first, so git computes the diff while `readStateLayer` builds the file index and trimmed semantic state. Every command must build `STATE_LAYER` through `readStateLayer`: a second implementation would look like prefix drift. Sync variants remain available for contexts where async is not needed.
 
 ### Tokenizer memoization (`packages/core/src/tokens/tokenizer.ts`)
 

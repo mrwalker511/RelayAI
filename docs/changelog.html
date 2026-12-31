@@ -303,6 +303,10 @@
 </ul>
 <h3>Fixed</h3>
 <ul>
+<li>False prefix drift warnings: <code>relay session start</code> ignored <code>context.hierarchical</code> and saved semantic state, and commands built the state layer in different ways. All of them now share one implementation, including <code>relay cache fingerprint</code></li>
+<li>The MCP server and <code>relay doctor</code> ignored <code>RELAY_BASE_CONFIG</code>, so they could report different settings from the ones <code>relay ask</code> enforces. All three now share one config loader</li>
+<li>MCP token limits now show the values actually enforced for the configured model</li>
+<li>Session-start hooks regenerate the signature map before recording the session, so the new map no longer counts as drift</li>
 <li><code>relay doctor</code> no longer reports built-in providers as &quot;not configured&quot;, and checks the provider that <code>routing.gc</code> selects</li>
 <li><code>docs/MCP.md</code>: corrected the Claude Code setup, which pointed to a settings file Claude Code does not read</li>
 <li>CI: restored the <code>tsx</code> specifier in <code>pnpm-lock.yaml</code> after the zod 4.6.7 merge reset it, so <code>pnpm install --frozen-lockfile</code> passes again</li>

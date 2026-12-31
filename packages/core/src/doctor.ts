@@ -1,7 +1,8 @@
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { RelayConfigSchema, type RelayConfig } from "./config/relay-config.js";
+import { loadRelayConfig } from "./config/load-config.js";
+import type { RelayConfig } from "./config/relay-config.js";
 import { createShellProvider, resolveProviderNameForTask } from "./providers/shell-provider.js";
 
 export type DoctorStatus = "ok" | "warning" | "error";
@@ -68,8 +69,8 @@ function providerExecutable(name: string, config: RelayConfig): string | undefin
   }
 }
 
-function parseConfig(configPath: string): { config?: RelayConfig; check: DoctorCheck } {
-  if (!existsSync(configPath)) {
+function checkConfig(relayDir: string): { config?: RelayConfig; check: DoctorCheck } {
+  if (!existsSync(join(relayDir, "config.json"))) {
     return {
       check: {
         id: "config",
@@ -80,26 +81,23 @@ function parseConfig(configPath: string): { config?: RelayConfig; check: DoctorC
     };
   }
 
-  try {
-    const parsed = RelayConfigSchema.parse(JSON.parse(readFileSync(configPath, "utf8")));
-    return {
-      config: parsed,
-      check: {
-        id: "config",
-        status: "ok",
-        message: ".relay/config.json is valid."
-      }
-    };
-  } catch (error) {
+  const { valid, error, warning, value } = loadRelayConfig(relayDir);
+  if (!valid) {
     return {
       check: {
         id: "config",
         status: "error",
-        message: `.relay/config.json is invalid: ${(error as Error).message}`,
+        message: error ?? ".relay/config.json is invalid.",
         remediation: "Fix the JSON and schema errors, or rerun `relay init` to recreate defaults."
       }
     };
   }
+  return {
+    config: value,
+    check: warning
+      ? { id: "config", status: "warning", message: warning, remediation: "Correct or unset RELAY_BASE_CONFIG." }
+      : { id: "config", status: "ok", message: ".relay/config.json is valid." }
+  };
 }
 
 function validateJsonFile(path: string, id: string, label: string, missingStatus: DoctorStatus, missingRemediation: string): DoctorCheck {
@@ -150,7 +148,7 @@ export function runRelayDoctor(cwd = process.cwd()): DoctorReport {
         remediation: "Run `relay init` before starting a session or sending prompts."
       });
 
-  const { config, check: configCheck } = parseConfig(join(relayDir, "config.json"));
+  const { config, check: configCheck } = checkConfig(relayDir);
   checks.push(configCheck);
 
   checks.push(validateJsonFile(

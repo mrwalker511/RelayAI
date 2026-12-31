@@ -192,3 +192,42 @@ test("a diff that cannot be read is reported instead of looking like no changes"
   assert.equal(finding?.status, "warning");
   assert.match(finding?.message ?? "", /Unable to read git diff/);
 });
+
+test("readRelayWorkspace applies RELAY_BASE_CONFIG and local overrides", () => {
+  const cwd = tempWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+  writeFileSync(join(cwd, ".relay", "config.json"), JSON.stringify({ tokens: { hardLimit: 900 } }));
+  const basePath = join(cwd, "base.json");
+  writeFileSync(basePath, JSON.stringify({ tokens: { warningLimit: 100, requireConfirmationAbove: 200, hardLimit: 300 } }));
+
+  const previous = process.env["RELAY_BASE_CONFIG"];
+  try {
+    process.env["RELAY_BASE_CONFIG"] = basePath;
+    const { budget } = readRelayWorkspace({ cwd });
+    assert.deepEqual([budget.warning_limit, budget.confirmation_threshold, budget.hard_limit], [100, 200, 900]);
+
+    writeFileSync(basePath, "{ nope");
+    const broken = readRelayWorkspace({ cwd }).config;
+    assert.equal(broken.valid, false);
+    assert.match(broken.error ?? "", /RELAY_BASE_CONFIG file .* is not valid JSON/);
+
+    process.env["RELAY_BASE_CONFIG"] = join(cwd, "missing.json");
+    writeFileSync(join(cwd, ".relay", "config.json"), "{}");
+    const missing = readRelayWorkspace({ cwd }).config;
+    assert.equal(missing.valid, true);
+    assert.match(missing.warning ?? "", /file not found/);
+  } finally {
+    if (previous === undefined) delete process.env["RELAY_BASE_CONFIG"];
+    else process.env["RELAY_BASE_CONFIG"] = previous;
+  }
+});
+
+test("readRelayWorkspace reports the limits it enforces for the configured model", () => {
+  const cwd = tempWorkspace();
+  mkdirSync(join(cwd, ".relay"));
+  writeFileSync(join(cwd, ".relay", "config.json"), JSON.stringify({ tokens: { provider: "llama.cpp", model: "qwen3" } }));
+
+  const { budget } = readRelayWorkspace({ cwd });
+
+  assert.deepEqual([budget.warning_limit, budget.confirmation_threshold, budget.hard_limit], [64000, 89600, 108800]);
+});

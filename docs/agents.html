@@ -299,7 +299,7 @@
 <tbody><tr>
 <td><code>SessionStart</code></td>
 <td>When a Codex session begins</td>
-<td><code>relay session start</code> — anchors context to the current git SHA<br><code>pnpm sigmap</code> — regenerates the structural signature map</td>
+<td><code>pnpm sigmap</code> — regenerates the structural signature map, then <code>relay session start</code> — anchors context to the current git SHA (in this order, because the map is part of the recorded prefix)</td>
 </tr>
 <tr>
 <td><code>Stop</code></td>
@@ -359,7 +359,7 @@ node --test packages/core/dist/tokens/budget.test.js
 </ul>
 <p>Generate the initial context files with <code>relay context build</code>. This reads <code>docs/ARCHITECTURE.md</code> and scaffolds <code>.relay/context/trunk.md</code> and <code>branches/*.md</code>.</p>
 <h3>Async git operations (<code>packages/core/src/git/</code>)</h3>
-<p><code>getGitDiffSinceAsync</code> and <code>buildPrioritizedFileIndexAsync</code> run <code>git diff</code> and <code>git ls-files</code> concurrently via <code>Promise.all</code> in the <code>relay ask</code> handler, avoiding sequential subprocess blocking. Sync variants remain available for contexts where async is not needed.</p>
+<p><code>relay ask</code> starts <code>getGitDiffSinceAsync</code> first, so git computes the diff while <code>readStateLayer</code> builds the file index and trimmed semantic state. Every command must build <code>STATE_LAYER</code> through <code>readStateLayer</code>: a second implementation would look like prefix drift. Sync variants remain available for contexts where async is not needed.</p>
 <h3>Tokenizer memoization (<code>packages/core/src/tokens/tokenizer.ts</code>)</h3>
 <p><code>estimateTokens</code> caches results in a process-lifetime two-level Map keyed on <code>(encodingName, correctionFactor) → text → TokenEstimate</code>. Prevents re-encoding the same large text (git diffs, zone content) multiple times per invocation.</p>
 <h3>Team configuration (<code>RELAY_BASE_CONFIG</code>)</h3>

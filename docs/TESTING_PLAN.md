@@ -83,7 +83,7 @@ This exercises `--measure` capture, the Codex usage parser (normalizing cached-i
 
 RelayAI ships lifecycle hooks for three coding agents. Each hook set automates:
 
-- **Session start** - `relay session start` (records base git SHA) + `pnpm sigmap` (builds structural skeleton)
+- **Session start** - `pnpm sigmap` (builds structural skeleton), then `relay session start` (records base git SHA)
 - **Turn end / agent stop** - `relay gc run` (compacts session history into semantic state)
 - **After file edits** - `pnpm sigmap` (keeps structural skeleton current)
 

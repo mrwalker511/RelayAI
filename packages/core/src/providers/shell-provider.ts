@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
+import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RelayConfig } from "../config/relay-config.js";
 import type { ProviderAdapter, ProviderResult, SendPromptOptions } from "./provider.js";
 
 const LLAMA_ADAPTER = fileURLToPath(new URL("./llama-adapter.js", import.meta.url));
+/** Makes the bundled adapter write usage to file descriptor 3, leaving stdout as the plain answer. */
+const REPORT_USAGE = "--report-usage";
 
 const PROVIDER_DEFAULTS: Record<string, string[]> = {
   claude: ["claude"],
@@ -56,13 +59,13 @@ export class ShellProvider implements ProviderAdapter {
    *   - claude -> append ["--output-format","json"] unless already configured.
    *   - codex  -> ensure "--json" is present, inserted right AFTER the "exec"
    *               sub-command (so `codex exec --json -`, not after a trailing "-").
-   *   - llama.cpp -> append "--json" for the bundled adapter.
+   *   - llama.cpp -> append "--report-usage" for the bundled adapter.
    * Any other provider is a no-op.
    */
   withMeasure(): ShellProvider {
     if (this.args[0] === LLAMA_ADAPTER) {
-      if (this.args.includes("--json")) return this;
-      return new ShellProvider(this.name, this.command, [...this.args, "--json"], this.timeoutMs);
+      if (this.args.includes(REPORT_USAGE)) return this;
+      return new ShellProvider(this.name, this.command, [...this.args, REPORT_USAGE], this.timeoutMs);
     }
     const bin = basename(this.command);
     if (bin === "claude") {
@@ -87,9 +90,10 @@ export class ShellProvider implements ProviderAdapter {
     const args = usesPlaceholder
       ? this.args.map((a) => a.split(PROMPT_PLACEHOLDER).join(payload))
       : this.args;
+    const hasUsagePipe = this.args[0] === LLAMA_ADAPTER && this.args.includes(REPORT_USAGE);
     return new Promise((resolve, reject) => {
       const child = spawn(this.command, args, {
-        stdio: ["pipe", opts.capture ? "pipe" : "inherit", "inherit"]
+        stdio: ["pipe", opts.capture && !hasUsagePipe ? "pipe" : "inherit", "inherit", ...(hasUsagePipe ? ["pipe" as const] : [])]
       });
       const chunks: Buffer[] = [];
       // Tee captured stdout: the user still sees it in real time, and we buffer
@@ -100,6 +104,7 @@ export class ShellProvider implements ProviderAdapter {
           chunks.push(chunk);
         });
       }
+      if (hasUsagePipe) (child.stdio[3] as Readable | null)?.on("data", (chunk: Buffer) => chunks.push(chunk));
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) return;
@@ -124,7 +129,10 @@ export class ShellProvider implements ProviderAdapter {
       // When the prompt is delivered as an argv element, don't also pipe it to stdin.
       if (!usesPlaceholder) stdin.write(payload);
       stdin.end();
-      child.on("exit", (code) => {
+      // "exit" can fire before captured output is fully read; "close" cannot.
+      child.on(opts.capture ? "close" : "exit", (code: number | null, signal: NodeJS.Signals | null) => {
+        // SIGPIPE means the reader left early (e.g. `| head`), which is not a failure.
+        if (signal === "SIGPIPE") code = 0;
         if (code === null) {
           finish(() => reject(new Error(`Provider '${this.command}' was terminated by a signal before it could exit.`)));
         } else {

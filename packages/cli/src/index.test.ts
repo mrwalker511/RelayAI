@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createDashboardSource, readRelayWorkspace } from "@relay-cache/core";
@@ -828,6 +830,53 @@ test("relay ask --measure parses provider usage into the audit ledger", { skip: 
   assert.equal(ev.usage_output_tokens, 20);
   assert.equal(typeof ev.prefix_hash, "string");
   assert.equal(typeof ev.duration_ms, "number");
+});
+
+test("relay ask --measure with llama.cpp prints the plain answer and records usage", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+  const cwd = tempGitWorkspace();
+  assert.equal(runRelay(["init"], cwd).result.status, 0);
+  const server = createServer((req, res) => {
+    req.resume().on("end", () => res.end([
+      { choices: [{ delta: { content: "plain answer" }, finish_reason: "stop" }] },
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } } },
+    ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const child = spawn(process.execPath, [relayBin, "ask", "--provider", "llama.cpp", "--measure", "hi"], {
+      cwd, env: { ...process.env, LLAMA_API_URL: url }, stdio: ["ignore", "pipe", "ignore"]
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    assert.equal(await new Promise((resolve) => child.on("close", resolve)), 0);
+    assert.equal(stdout, "plain answer\n");
+  } finally {
+    server.close();
+  }
+  const ask = readAuditEvents(cwd).find((e) => e.event === "ask");
+  assert.equal(ask?.usage_input_tokens, 20);
+  assert.equal(ask?.usage_cached_input_tokens, 80);
+  assert.equal(ask?.usage_output_tokens, 5);
+});
+
+test("relay ask --measure records the call when its reader leaves early", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {
+  const cwd = tempGitWorkspace();
+  assert.equal(runRelay(["init"], cwd).result.status, 0);
+  const configPath = join(cwd, ".relay", "config.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  const script = `console.log("first"); setTimeout(() => console.log("second"), 200); setTimeout(() => console.log(JSON.stringify({ usage: { input_tokens: 7 } })), 400);`;
+  config.provider.commands = { custom: [process.execPath, "-e", script] };
+  writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+  const child = spawn(process.execPath, [relayBin, "ask", "--provider", "custom", "--measure", "hi"], {
+    cwd, stdio: ["ignore", "pipe", "ignore"]
+  });
+  child.stdout.once("data", () => child.stdout.destroy());
+  assert.equal(await new Promise((resolve) => child.on("close", resolve)), 0);
+  const ask = readAuditEvents(cwd).find((e) => e.event === "ask");
+  assert.equal(ask?.provider_exit_code, 0);
+  assert.equal(ask?.usage_input_tokens, 7);
 });
 
 test("relay ask --provider codex --measure normalizes Codex usage and feeds savings", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {

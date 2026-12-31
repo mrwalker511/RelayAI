@@ -303,6 +303,10 @@
 </ul>
 <h3>Fixed</h3>
 <ul>
+<li>Hierarchical context no longer loads the git notes for every diff. The <code>diff --git</code> header itself counted as a match; now only file paths and content do</li>
+<li>Closing the output early, as in <code>relay ask ... | head</code>, no longer records the call as a provider failure</li>
+<li><code>relay ask --measure</code> with <code>llama.cpp</code> prints the plain answer as it streams instead of raw JSON</li>
+<li><code>relay ask --measure</code> waits for all provider output before reading usage, so usage at the very end can no longer be missed</li>
 <li>False prefix drift warnings: <code>relay session start</code> ignored <code>context.hierarchical</code> and saved semantic state, and commands built the state layer in different ways. All of them now share one implementation, including <code>relay cache fingerprint</code></li>
 <li>The MCP server and <code>relay doctor</code> ignored <code>RELAY_BASE_CONFIG</code>, so they could report different settings from the ones <code>relay ask</code> enforces. All three now share one config loader</li>
 <li>MCP token limits now show the values actually enforced for the configured model</li>

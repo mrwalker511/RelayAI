@@ -3,24 +3,33 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Readable } from "node:stream";
 import { DEFAULT_RELAY_CONFIG } from "../config/relay-config.js";
 import { createShellProvider } from "./shell-provider.js";
 import { parseProviderUsage } from "./usage-parser.js";
 
-interface Run { code: number | null; stdout: string; stderr: string }
+interface Run { code: number | null; stdout: string; stderr: string; usage: string }
 
 /** Runs the built-in provider's real command against the given URL. */
-function runAdapter(url: string, payload: string, measure = false, env: NodeJS.ProcessEnv = {}): Promise<Run> {
+function runAdapter(url: string, payload: string, measure = false, env: NodeJS.ProcessEnv = {}, closeEarly = false): Promise<Run> {
   const builtin = createShellProvider("llama.cpp", DEFAULT_RELAY_CONFIG);
   const [command, ...args] = (measure ? builtin.withMeasure() : builtin).commandTemplate;
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env: { ...process.env, LLAMA_API_URL: url, ...env } });
+    const child = spawn(command, args, {
+      env: { ...process.env, LLAMA_API_URL: url, ...env },
+      stdio: ["pipe", "pipe", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    let usage = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      stdout += chunk;
+      if (closeEarly) child.stdout.destroy();
+    });
+    (child.stdio[3] as Readable).setEncoding("utf8").on("data", (chunk) => { usage += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
     child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.on("close", (code) => resolve({ code, stdout, stderr, usage }));
     child.stdin.end(payload);
   });
 }
@@ -64,7 +73,7 @@ test("llama.cpp provider sends the payload as a chat message and streams the ans
     setTimeout(() => res.end(bytes.subarray(cut)), 20);
   }, async (url, seen) => {
     const result = await runAdapter(url, "päyload", false, { LLAMA_API_KEY: "test-key", LLAMA_MODEL: "m1" });
-    assert.deepEqual(result, { code: 0, stdout: "Héllo wörld\n", stderr: "" });
+    assert.deepEqual(result, { code: 0, stdout: "Héllo wörld\n", stderr: "", usage: "" });
     assert.equal(seen.req?.url, "/v1/chat/completions");
     assert.equal(seen.req?.headers.authorization, "Bearer test-key");
     assert.deepEqual(seen.body?.messages, [{ role: "user", content: "päyload" }]);
@@ -72,12 +81,28 @@ test("llama.cpp provider sends the payload as a chat message and streams the ans
   });
 });
 
-test("llama.cpp provider reports uncached, cached and output tokens when measured", async () => {
+test("llama.cpp provider still prints the plain answer when measured", async () => {
   await withServer((res) => res.end(ANSWER), async (url) => {
-    const { code, stdout } = await runAdapter(url, "x", true);
+    const { code, stdout, usage } = await runAdapter(url, "x", true);
     assert.equal(code, 0);
-    assert.equal((JSON.parse(stdout) as { content: string }).content, "Héllo wörld");
-    assert.deepEqual(parseProviderUsage("llama.cpp", stdout), { inputTokens: 20, cachedInputTokens: 80, outputTokens: 5 });
+    assert.equal(stdout, "Héllo wörld\n");
+    assert.deepEqual(parseProviderUsage("llama.cpp", usage), { inputTokens: 20, cachedInputTokens: 80, outputTokens: 5 });
+  });
+});
+
+test("llama.cpp provider exits cleanly when its reader leaves early, and still reports usage when measured", async () => {
+  const respond = (res: ServerResponse) => {
+    res.write(delta({ content: "first" }));
+    setTimeout(() => res.write(delta({ content: "second" })), 100);
+    setTimeout(() => res.end(ANSWER), 200);
+  };
+  await withServer(respond, async (url) => {
+    const plain = await runAdapter(url, "x", false, {}, true);
+    assert.deepEqual(plain, { code: 0, stdout: "first", stderr: "", usage: "" });
+    const measured = await runAdapter(url, "x", true, {}, true);
+    assert.equal(measured.code, 0);
+    assert.equal(measured.stderr, "");
+    assert.equal(parseProviderUsage("llama.cpp", measured.usage)?.outputTokens, 5);
   });
 });
 

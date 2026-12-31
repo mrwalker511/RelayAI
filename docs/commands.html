@@ -338,7 +338,7 @@
 </tr>
 <tr>
 <td><code>--measure</code></td>
-<td>Capture the provider&#39;s reported token usage into the audit ledger for <strong>measured</strong> savings. Tees provider stdout (you still see it) and parses usage; the <code>claude</code> builtin auto-adds <code>--output-format json</code> and the <code>codex</code> and <code>llama.cpp</code> builtins auto-add <code>--json</code>. Codex reports <code>input_tokens</code> inclusive of cached, which Relay normalizes to uncached input. Providers that don&#39;t emit parseable usage (e.g. Copilot): record it with <code>relay usage record</code>.</td>
+<td>Capture the provider&#39;s reported token usage into the audit ledger for <strong>measured</strong> savings. Tees provider stdout (you still see it) and parses usage; the <code>claude</code> builtin auto-adds <code>--output-format json</code> and the <code>codex</code> builtin auto-adds <code>--json</code>, so those two print JSON. The <code>llama.cpp</code> builtin still prints the plain answer. Codex reports <code>input_tokens</code> inclusive of cached, which Relay normalizes to uncached input. Providers that don&#39;t emit parseable usage (e.g. Copilot): record it with <code>relay usage record</code>.</td>
 </tr>
 </tbody></table>
 <p>Every <code>relay ask</code> also writes per-call ledger fields to the audit log: <code>prefix_hash</code>, per-zone token counts, the <code>tokenizer</code> used, and <code>prefix_stable</code> (whether the cacheable prefix matched the previous call). Calls that reach a provider also record <code>duration_ms</code>. These power <code>relay savings</code> and <code>relay dashboard</code>.</p>

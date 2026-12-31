@@ -19,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- Hierarchical context no longer loads the git notes for every diff. The `diff --git` header itself counted as a match; now only file paths and content do
+- Closing the output early, as in `relay ask ... | head`, no longer records the call as a provider failure
+- `relay ask --measure` with `llama.cpp` prints the plain answer as it streams instead of raw JSON
+- `relay ask --measure` waits for all provider output before reading usage, so usage at the very end can no longer be missed
 - False prefix drift warnings: `relay session start` ignored `context.hierarchical` and saved semantic state, and commands built the state layer in different ways. All of them now share one implementation, including `relay cache fingerprint`
 - The MCP server and `relay doctor` ignored `RELAY_BASE_CONFIG`, so they could report different settings from the ones `relay ask` enforces. All three now share one config loader
 - MCP token limits now show the values actually enforced for the configured model

@@ -302,7 +302,7 @@
 <p><strong>What you get</strong></p>
 <ul>
 <li><strong>Cache-friendly prompts:</strong> project rules and file lists stay in a fixed order at the start of every prompt.</li>
-<li><strong>Smaller follow-ups:</strong> Relay sends the git diff since your session started instead of whole files.</li>
+<li><strong>Smaller follow-ups:</strong> Relay sends what changed since your session started instead of the whole repository.</li>
 <li><strong>Token guardrails:</strong> local token estimates, with a warning, a confirmation step, and a hard limit.</li>
 <li><strong>Session memory:</strong> long history can be compacted into a short, structured summary.</li>
 <li><strong>Agent support:</strong> a read-only MCP server lets agents request the same context directly.</li>
@@ -440,8 +440,8 @@ pnpm run bench
 </code></pre>
 <h2>Known limitations</h2>
 <ul>
-<li><strong>New files are not included until git knows about them.</strong> Run <code>git add &lt;file&gt;</code> first.</li>
-<li><strong>The MCP server omits very large diffs</strong> (over about 1 MB) and reports no changes. <code>relay ask</code> summarizes them instead.</li>
+<li><strong>Large changes are summarized.</strong> Above about 8,000 tokens, prompts list the changed files and line counts instead of the full diff. Use <code>relay ask --diff-mode full</code> to send everything.</li>
+<li><strong>Some new files are named but not included</strong>, such as likely secrets, binaries, and files over 256 KB. See <a href="commands.html"><code>relay diff</code></a> for the rules. Files git already tracks are not filtered this way.</li>
 <li><strong>Session history stores your prompts, not the model&#39;s replies</strong>, which limits what <code>relay gc run</code> can summarize.</li>
 </ul>
 <h2>Documentation</h2>

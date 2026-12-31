@@ -89,7 +89,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         git: {
           base_ref: snapshot.git.base_ref,
           diff_present: snapshot.git.diff_present,
-          diff_tokens: snapshot.git.diff_tokens
+          diff_tokens: snapshot.git.diff_tokens,
+          error: snapshot.git.error
         }
       };
 
@@ -141,7 +142,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         git: {
           base_ref: snapshot.git.base_ref,
           diff_present: snapshot.git.diff_present,
-          diff_tokens: snapshot.git.diff_tokens
+          diff_tokens: snapshot.git.diff_tokens,
+          error: snapshot.git.error
         }
       });
     }
@@ -151,7 +153,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
     "get_git_delta",
     {
       title: "Get Relay Git Delta",
-      description: "Use when you need the current diff since the Relay session base SHA. The result is read-only and may be truncated by max_chars.",
+      description: "Use when you need the current diff since the Relay session base SHA, including new untracked files. If error is set, the diff could not be read. The result is read-only and may be truncated by max_chars.",
       inputSchema: z.object({
         max_chars: z.number().int().nonnegative().optional().describe("Maximum diff characters to return. Defaults to 120000 and is capped at 500000.")
       }),
@@ -170,6 +172,7 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         base_ref: snapshot.git.base_ref,
         diff: diff.slice(0, limit),
         diff_tokens: snapshot.git.diff_tokens,
+        error: snapshot.git.error,
         truncated: diff.length > limit,
         original_chars: diff.length,
         returned_chars: Math.min(diff.length, limit)
@@ -248,7 +251,8 @@ export function createRelayMcpServer(cwd?: string): McpServer {
         git: {
           base_ref: snapshot.git.base_ref,
           diff_present: snapshot.git.diff_present,
-          diff_tokens: snapshot.git.diff_tokens
+          diff_tokens: snapshot.git.diff_tokens,
+          error: snapshot.git.error
         }
       });
     }

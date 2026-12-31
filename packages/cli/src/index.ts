@@ -641,7 +641,7 @@ program.command("ask")
   });
 
 program.command("diff")
-  .description("Show git diff since current session base SHA.")
+  .description("Show changes since current session base SHA, including new files.")
   .option("--staged", "Show staged diff instead of session diff")
   .action((options: { staged?: boolean }) => {
     if (options.staged) {

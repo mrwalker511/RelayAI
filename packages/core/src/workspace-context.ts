@@ -58,6 +58,8 @@ export interface RelayWorkspaceSnapshot {
     diff: string;
     diff_present: boolean;
     diff_tokens: number;
+    /** Why the diff could not be read; null when it was read successfully. */
+    error: string | null;
   };
   files: {
     tracked_paths: string[];
@@ -227,10 +229,12 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
   });
   const trimmedState = state.parsed ? trimSemanticState(state.parsed, { cwd }) : createEmptySemanticState();
   let gitDiff = "";
+  let gitError: string | null = null;
   try {
     gitDiff = getGitDiffSince(baseRef, cwd);
-  } catch {
-    // Not in a git repo or git unavailable — proceed without diff context
+  } catch (error) {
+    // Proceed without a diff, but report it: a failed read must not look like "no changes".
+    gitError = (error as Error).message.replace(/\s+/g, " ").slice(0, 300);
   }
   const sourceSnapshotRaw = readOptional(join(relayDir, "memory", "source-snapshot.md")) || undefined;
   const sigemapPath = join(relayDir, "sigmap.md");
@@ -261,7 +265,7 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
       domainContext,
     }),
     stateLayer: buildStateLayer({ semanticStateJson: serializeSemanticState(trimmedState), fileIndex: includedPaths.join("\n") }),
-    dynamicInput: buildDynamicInput({ prompt, gitDiff, relevantContext, tokenizerOptions })
+    dynamicInput: buildDynamicInput({ prompt, gitDiff: gitError ?? gitDiff, relevantContext, tokenizerOptions })
   };
   const payload = buildPromptPayload(zones);
   const zoneTokens = inspectZoneTokens(zones, tokenizerOptions);
@@ -278,7 +282,8 @@ export function readRelayWorkspace(options: RelayWorkspaceOptions = {}): RelayWo
       base_ref: baseRef,
       diff: gitDiff,
       diff_present: gitDiff.trim().length > 0,
-      diff_tokens: estimateTokens(gitDiff, tokenizerOptions).tokens
+      diff_tokens: estimateTokens(gitDiff, tokenizerOptions).tokens,
+      error: gitError
     },
     files: {
       tracked_paths: trackedPaths,
@@ -333,7 +338,9 @@ export function summarizeContextHealth(snapshot: RelayWorkspaceSnapshot): {
     : snapshot.budget.status === "warning" || snapshot.budget.status === "requires_confirmation"
       ? { id: "token_budget", status: "warning", message: snapshot.budget.message }
       : { id: "token_budget", status: "ok", message: snapshot.budget.message });
-  findings.push(snapshot.git.diff_tokens > 20000
+  findings.push(snapshot.git.error
+    ? { id: "git_delta", status: "warning", message: snapshot.git.error }
+    : snapshot.git.diff_tokens > 20000
     ? { id: "git_delta", status: "warning", message: `Git delta is large (${snapshot.git.diff_tokens.toLocaleString()} estimated tokens).` }
     : { id: "git_delta", status: "ok", message: snapshot.git.diff_present ? "Git delta is present." : "No git delta is present." });
 

@@ -70,3 +70,13 @@ test("explicit correctionFactor overrides the default", () => {
   const doubled = estimateTokens(text, { provider: "anthropic", model: "claude-sonnet-4", correctionFactor: 2 });
   assert.equal(doubled.tokens, Math.ceil(base.tokens * 2));
 });
+
+test("estimateTokens counts special-token text instead of throwing", () => {
+  assert.ok(estimateTokens("before <|endoftext|> after").tokens > 3);
+});
+
+test("estimateTokens handles long unbroken runs quickly", { timeout: 10_000 }, () => {
+  for (const char of ["x", "=", " "]) {
+    assert.ok(estimateTokens(char.repeat(250_000)).tokens > 0);
+  }
+});

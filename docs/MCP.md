@@ -47,31 +47,35 @@ Confirm your workspace is healthy before proceeding to host configuration.
 
 ### Claude Code
 
-Add Relay to your Claude Code MCP settings at `~/.claude/mcp_settings.json` (create the file if it does not exist):
+Run this once from the root of the project you want Relay to manage:
 
-```json
-{
-  "mcpServers": {
-    "relay": {
-      "command": "relay",
-      "args": ["mcp"]
-    }
-  }
-}
+```bash
+claude mcp add relay -- relay mcp
 ```
 
-If `relay` is not on your PATH (for example, when running from a local development clone), use the full path to the compiled CLI:
+This registers Relay for you, in that project only. If `relay` is not on your PATH (for example, when running from a local development clone), use the full path to the compiled CLI:
 
-```json
-{
-  "mcpServers": {
-    "relay": {
-      "command": "node",
-      "args": ["/absolute/path/to/RelayAI/packages/cli/dist/index.js", "mcp"]
-    }
-  }
-}
+```bash
+claude mcp add relay -- node /absolute/path/to/RelayAI/packages/cli/dist/index.js mcp
 ```
+
+Check the connection:
+
+```bash
+claude mcp list
+```
+
+Relay should be listed as connected. Inside a Claude Code session, `/mcp` shows the same status.
+
+Start Claude Code from the project root. The server looks for `.relay/` in the folder Claude Code was launched from, so a session started in a subfolder will not find it.
+
+**Share with your team.** To store the setup in the repository, run this instead:
+
+```bash
+claude mcp add --scope project relay -- relay mcp
+```
+
+This writes a `.mcp.json` file in the project root that you can commit. Claude Code asks each person to approve the server the first time they use it, and everyone needs `relay` on their PATH.
 
 ### Cursor
 
@@ -160,7 +164,7 @@ Any host that supports the MCP stdio transport can connect to Relay. Use `--cwd`
 }
 ```
 
-If the host always spawns from the project root (like Claude Code), `--cwd` is optional.
+If the host always spawns from the project root, `--cwd` is optional. Claude Code does this when you launch it from the project root.
 
 ---
 

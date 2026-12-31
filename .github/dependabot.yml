@@ -5,3 +5,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # One weekly PR for routine updates. Separate PRs all edit pnpm-lock.yaml,
+    # and merging them one after another has left it out of step with
+    # package.json. Major versions still get their own PR, since they may break.
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch

@@ -1,9 +1,16 @@
 import type { PromptZones, ZoneBuildInput } from "./zones.js";
 
-export function buildPromptPayload(zones: PromptZones): string {
+/** The part of the payload that stays the same between calls. The payload always starts with it. */
+export function buildStablePrefix(zones: PromptZones): string {
   return [
     `<STATIC_BLOCK>\n${zones.staticBlock}\n</STATIC_BLOCK>`,
-    `<STATE_LAYER>\n${zones.stateLayer}\n</STATE_LAYER>`,
+    `<STATE_LAYER>\n${zones.stateLayer}\n</STATE_LAYER>`
+  ].join("\n\n");
+}
+
+export function buildPromptPayload(zones: PromptZones): string {
+  return [
+    buildStablePrefix(zones),
     `<DYNAMIC_INPUT>\n${zones.dynamicInput}\n</DYNAMIC_INPUT>`
   ].join("\n\n");
 }

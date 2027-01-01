@@ -129,9 +129,9 @@ PROJECTED FROM HISTORY (Relay zone estimator)
 **Reading the numbers:** across the session the provider billed 1.49M tokens
 as cache reads at 0.1× price and only 301 tokens as full-price input — an
 89.3% hit rate. The identical work with caching disabled would have cost
-$5.34; it actually cost $1.46. Relay's contribution is the 100% prefix
-stability: the payload never changed shape between calls, so nothing Relay
-composed ever invalidated the cache.
+$5.34; it actually cost $1.46. Relay's prefix was identical in
+every call, but see the caveats below: at the time, that most likely did not let
+Claude reuse it between separate questions.
 
 ---
 
@@ -140,6 +140,12 @@ composed ever invalidated the cache.
 - **No control run without Relay.** The measured 72.7% compares the billed
   calls with the same tokens priced as if nothing were cached. The provider CLI
   does its own prompt caching, so this is not the saving Relay adds on top.
+- **Measured before the Claude caching fix.** In this run Relay sent its prefix and
+  the question to Claude together. A later check of Claude Code 2.1.358 showed they
+  travel as one block, which cannot be reused when the question changes. The cache
+  hits most likely came from reuse inside each call and from Claude Code's own
+  prompt, so the 89.3% is not evidence for Relay. The run has not been repeated
+  since the fix.
 - **Tier 1 assumes a 100% cache hit on turns 2–5** and ignores the cache-write
   surcharge and output tokens. It is a model, not a bill.
 - **Tier 2 cannot be re-derived from this repository.** The audit ledger from

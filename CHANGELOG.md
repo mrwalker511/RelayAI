@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First recorded benchmark results in `docs/BENCHMARKS.md` (and on the docs site): 89.3% measured cache hit rate and 72.7% measured cost savings over a live provider session with 100% prefix stability; 97.4–99.5% synthetic five-turn session reduction via `pnpm run bench`. Headline numbers now lead the README.
 
 ### Fixed
+- Prompt caching now works between separate `relay ask --provider claude` calls. Relay sends the stable part of the prompt as an added system prompt, which Claude Code marks for caching. Before, it arrived in the same block as the question and was paid for again on every new question. Needs a Claude Code version with `--append-system-prompt-file`
+- `relay gc run` no longer starts itself again without end when it runs Claude in a project whose stop hook runs `relay gc run`. `gc run` and `session start` now do nothing inside an agent that Relay started
 - Long-running processes no longer keep every text they have counted tokens for in memory
 - Going over the confirmation limit is no longer reported as going over the warning limit
 - Hierarchical context no longer loads the git notes for every diff. The `diff --git` header itself counted as a match; now only file paths and content do

@@ -33,6 +33,8 @@ export interface ProviderAdapter {
 }
 ```
 
+Agents that Relay starts get `RELAY_INSIDE_CALL=1`. Inside them, `relay gc run` and `relay session start` do nothing, so an agent's hooks cannot loop or reset your session.
+
 `ShellProvider` implements this interface by spawning the configured command array and delivering the assembled payload — by default on **stdin**, or as an argv element when the command template contains a `{prompt}` placeholder (see below). The result carries the provider's exit code and, when `--measure` is used, its captured stdout.
 
 ### Prompt delivery: stdin vs. `{prompt}` placeholder
@@ -105,7 +107,16 @@ relay ask "Review this change" --provider default --dry-run
 }
 ```
 
-The `claude` CLI reads the prompt from stdin and responds in the terminal.
+Relay sends Claude the prompt in two parts:
+
+- `STATIC_BLOCK` and `STATE_LAYER` are added to Claude's system prompt with `--append-system-prompt-file`. Claude Code marks its system prompt for caching, so the next question can reuse them.
+- `DYNAMIC_INPUT` (your question and the diff) goes to stdin.
+
+Three things to know:
+
+- This needs a Claude Code version that has `--append-system-prompt-file`. If you see an "unknown option" error, update Claude Code.
+- If your command sets its own system prompt, or resumes a conversation (`--continue`, `--resume`, `--from-pr`), the whole prompt goes to stdin instead and is not reused between questions.
+- A change to your rules, memory, or file list means the next call pays for the system prompt again. Cached text also expires after a while without use.
 
 > **Warning: `--dangerously-skip-permissions`**
 > This flag bypasses Claude Code's interactive tool-use confirmation prompts. Claude will execute file writes, shell commands, and other tools without asking. Only use it when:

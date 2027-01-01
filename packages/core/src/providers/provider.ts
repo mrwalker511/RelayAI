@@ -16,6 +16,11 @@ export interface SendPromptOptions {
   capture?: boolean;
   /** Receives a copy of the provider's stdout. The user still sees it in real time. */
   onOutput?: (chunk: Buffer) => void;
+  /**
+   * The unchanging start of the payload. A provider that only caches whole blocks
+   * can send it separately, so a new question does not change the cached block.
+   */
+  stablePrefix?: string;
 }
 
 export interface ProviderAdapter {

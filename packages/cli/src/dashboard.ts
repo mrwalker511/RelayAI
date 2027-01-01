@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createDashboardSource } from "@relay-cache/core";
-import type { DashboardData } from "@relay-cache/core";
+import type { CallTextPart, DashboardData } from "@relay-cache/core";
 import { InvalidArgumentError } from "commander";
 import type { Command } from "commander";
 import { DASHBOARD_PAGE, DASHBOARD_SCRIPT } from "./dashboard-page.js";
@@ -22,8 +22,8 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'"
 ].join("; ");
 
-/** Read-only server for the page and its one JSON endpoint. */
-export function createDashboardServer(read: () => DashboardData): Server {
+/** Read-only server for the page, its data, and the text of one call at a time. */
+export function createDashboardServer(read: () => DashboardData, readText: (id: string) => CallTextPart[] | null = () => null): Server {
   const server = createServer((request, response) => {
     const send = (status: number, type: string, body: string): void => {
       response.writeHead(status, {
@@ -42,7 +42,7 @@ export function createDashboardServer(read: () => DashboardData): Server {
     if (!host || !allowed.includes(host)) return send(403, "text/plain", "Forbidden host.\n");
     if (request.method !== "GET") return send(405, "text/plain", "Only GET is allowed.\n");
 
-    const path = (request.url ?? "/").split("?")[0];
+    const [path, query] = (request.url ?? "/").split("?");
     if (path === "/") return send(200, "text/html", DASHBOARD_PAGE);
     if (path === "/api/data") {
       try {
@@ -51,6 +51,10 @@ export function createDashboardServer(read: () => DashboardData): Server {
         process.stderr.write(`[relay] dashboard: ${(error as Error).message}\n`);
         return send(500, "text/plain", "Could not read Relay data.\n");
       }
+    }
+    if (path === "/api/text") {
+      const parts = readText(new URLSearchParams(query).get("id") ?? "");
+      if (parts) return send(200, "application/json", JSON.stringify({ parts }));
     }
     return send(404, "text/plain", "Not found.\n");
   });
@@ -91,14 +95,23 @@ export function registerDashboardCommand(program: Command): void {
     .description("Serve a live, read-only status page on this machine.")
     .option("--port <n>", "Port to listen on", parsePort, DEFAULT_DASHBOARD_PORT)
     .option("--input-cost-per-million <n>", "Show estimated dollar savings at this input token price", parsePrice)
-    .action(async (options: { port: number; inputCostPerMillion?: number }) => {
-      const server = createDashboardServer(createDashboardSource({
+    .option("--agent-logs", "Also show this folder's Claude Code and Codex conversations")
+    .action(async (options: { port: number; inputCostPerMillion?: number; agentLogs?: boolean }) => {
+      const source = createDashboardSource({
         cwd: process.cwd(),
-        inputCostPerMillion: options.inputCostPerMillion
-      }));
+        inputCostPerMillion: options.inputCostPerMillion,
+        agentLogs: options.agentLogs
+      });
+      const server = createDashboardServer(source, source.readText);
       try {
         const port = await listenDashboard(server, options.port);
         console.log(`Relay dashboard: http://localhost:${port}`);
+        if (options.agentLogs) {
+          const found = source().sessions.filter(({ source: kind }) => kind === "claude" || kind === "codex").length;
+          console.log(found > 0
+            ? `Showing ${found} recent Claude Code or Codex ${found === 1 ? "session" : "sessions"} from this folder.`
+            : "No recent Claude Code or Codex sessions found for this folder. They will appear once there are some.");
+        }
         console.log("Press Ctrl+C to stop.");
       } catch (error) {
         process.stderr.write(`Error: ${(error as Error).message}\n`);

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createShellProvider, resolveProviderName, ShellProvider } from "./shell-provider.js";
@@ -25,6 +26,7 @@ const baseConfig: RelayConfig = {
   context: { hierarchical: false, contextDir: ".relay/context", maxBranches: 3 },
   filter: { enabled: true, maxLines: 300, maxSuccessOccurrences: 3, dedupConsecutive: true, collapseBlankLines: true },
   audit: { enabled: true, maxLines: 10000 },
+  recording: { enabled: false, maxCalls: 50 },
 };
 
 test("createShellProvider resolves a configured provider command", () => {
@@ -193,4 +195,17 @@ test("resolveProviderName keeps a provider literally named 'default' when one is
 
 test("resolveProviderName passes explicit provider names through unchanged", () => {
   assert.equal(resolveProviderName("claude", baseConfig), "claude");
+});
+
+test("onOutput receives the whole answer even when the reader of our output leaves early", () => {
+  const module = JSON.stringify(new URL("./shell-provider.js", import.meta.url).href);
+  const answer = "for (let i = 0; i < 20; i++) setTimeout(() => console.log('x'.repeat(999)), i * 15)";
+  const script = `
+    const { ShellProvider } = await import(${module});
+    let size = 0;
+    const result = await new ShellProvider("p", process.execPath, ["-e", ${JSON.stringify(answer)}]).sendPrompt("", { onOutput: (c) => { size += c.length; } });
+    process.stderr.write(JSON.stringify([result.exitCode, size]));`;
+  const run = spawnSync("sh", ["-c", '"$0" --input-type=module -e "$1" | head -c 1', process.execPath, script], { encoding: "utf8" });
+  assert.equal(run.stdout, "x");
+  assert.equal(run.stderr, "[0,20000]");
 });

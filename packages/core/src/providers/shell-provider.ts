@@ -39,6 +39,11 @@ export function assertModelSupportsGeneration(model: string): void {
   }
 }
 
+/** The reader of our own output left early, as in `relay ask ... | head`. The call still finishes. */
+function ignoreClosedPipe(error: NodeJS.ErrnoException): void {
+  if (error.code !== "EPIPE") throw error;
+}
+
 export class ShellProvider implements ProviderAdapter {
   constructor(
     public name: string,
@@ -92,17 +97,21 @@ export class ShellProvider implements ProviderAdapter {
       ? this.args.map((a) => a.split(PROMPT_PLACEHOLDER).join(payload))
       : this.args;
     const hasUsagePipe = this.args[0] === LLAMA_ADAPTER && this.args.includes(REPORT_USAGE);
+    const usageInStdout = opts.capture === true && !hasUsagePipe;
+    const copyStdout = usageInStdout || opts.onOutput !== undefined;
     return new Promise((resolve, reject) => {
       const child = spawn(this.command, args, {
-        stdio: ["pipe", opts.capture && !hasUsagePipe ? "pipe" : "inherit", "inherit", ...(hasUsagePipe ? ["pipe" as const] : [])]
+        stdio: ["pipe", copyStdout ? "pipe" : "inherit", "inherit", ...(hasUsagePipe ? ["pipe" as const] : [])]
       });
       const chunks: Buffer[] = [];
       // Tee captured stdout: the user still sees it in real time, and we buffer
       // it so usage metadata can be parsed after the process exits.
-      if (opts.capture && child.stdout) {
+      if (copyStdout && child.stdout) {
+        if (!process.stdout.listeners("error").includes(ignoreClosedPipe)) process.stdout.on("error", ignoreClosedPipe);
         child.stdout.on("data", (chunk: Buffer) => {
           process.stdout.write(chunk);
-          chunks.push(chunk);
+          opts.onOutput?.(chunk);
+          if (usageInStdout) chunks.push(chunk);
         });
       }
       if (hasUsagePipe) (child.stdio[3] as Readable | null)?.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -131,7 +140,7 @@ export class ShellProvider implements ProviderAdapter {
       if (!usesPlaceholder) stdin.write(payload);
       stdin.end();
       // "exit" can fire before captured output is fully read; "close" cannot.
-      child.on(opts.capture ? "close" : "exit", (code: number | null, signal: NodeJS.Signals | null) => {
+      child.on(opts.capture || copyStdout ? "close" : "exit", (code: number | null, signal: NodeJS.Signals | null) => {
         // SIGPIPE means the reader left early (e.g. `| head`), which is not a failure.
         if (signal === "SIGPIPE") code = 0;
         if (code === null) {

@@ -76,6 +76,14 @@ export const RelayConfigSchema = z.object({
   }).default({
     enabled: true,
     maxLines: 10_000
+  }),
+  /** Keeps the full text of `relay ask` calls. Off unless the user asks for it. */
+  recording: z.object({
+    enabled: z.boolean().default(false),
+    maxCalls: z.number().int().positive().max(1_000).default(50)
+  }).default({
+    enabled: false,
+    maxCalls: 50
   })
 });
 

@@ -699,6 +699,43 @@ export RELAY_BASE_CONFIG=/path/to/team/relay-base.json
 </tr>
 </tbody></table>
 <hr>
+<h3><code>recording</code></h3>
+<p>Keeps the full text of <code>relay ask</code> calls so that <code>relay dashboard</code> can show it: your question, the answer, and the three zones of the prompt. Off by default.</p>
+<pre><code class="language-json">&quot;recording&quot;: {
+  &quot;enabled&quot;: true,
+  &quot;maxCalls&quot;: 50
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>enabled</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td>Save each call&#39;s text. Also needs <code>audit.enabled</code>, because the dashboard finds recordings through the audit log.</td>
+</tr>
+<tr>
+<td><code>maxCalls</code></td>
+<td>number</td>
+<td><code>50</code></td>
+<td>Recordings to keep, up to 1000. The oldest are deleted first.</td>
+</tr>
+</tbody></table>
+<ul>
+<li><strong>Recordings can contain secrets.</strong> The prompt includes your git diff, so it holds anything you changed in a tracked file. Leave this off if that is a concern.</li>
+<li>Each call is one file in <code>.relay/recordings/</code>, readable only by your user account. The folder has its own <code>.gitignore</code>, so it stays out of git and out of Relay&#39;s own diffs. The audit log itself never holds the text.</li>
+<li>Each part is cut at 200,000 characters.</li>
+<li>Turning the setting off keeps existing recordings. Delete the <code>.relay/recordings</code> folder to remove them.</li>
+<li>While recording, the provider writes to Relay instead of directly to your terminal. You still see the answer as it arrives, but some providers drop colors or print in larger chunks.</li>
+</ul>
+<hr>
 <h2>Cache Stability Rules</h2>
 <p>To keep the <code>STATIC_BLOCK</code> and <code>STATE_LAYER</code> prefix stable across requests (so provider caches hit), avoid putting these in the stable zones:</p>
 <ul>

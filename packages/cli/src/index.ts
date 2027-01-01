@@ -26,6 +26,8 @@ import {
   estimateZoneAwareInputCost,
   getGitDiffSince,
   readStateLayer,
+  saveRecording,
+  textPart,
   hashPrefixParts,
   ProviderError,
   getGitDiffSinceAsync,
@@ -473,9 +475,19 @@ program.command("ask")
       prefix_stable: prevPrefixHash !== undefined && prevPrefixHash === askPrefixHash
     };
 
+    /** Saves the call's text if recording is on. Call it once, when the outcome is known. */
+    const record = (answer?: string) => saveRecording(relayDir, cfg, [
+      textPart("Question", prompt),
+      ...(answer === undefined ? [] : [textPart("Answer", answer || "No answer.")]),
+      textPart("Static block", zones.staticBlock),
+      textPart("State layer", zones.stateLayer),
+      textPart("Dynamic input", zones.dynamicInput)
+    ]);
+
     if (budget.status === "blocked") {
       auditAppend(cfg, {
         event: "budget_blocked",
+        ...record(),
         session_id: activeSessionId,
         budget_tokens: budget.tokens,
         hard_limit: resolvedTokens.hardLimit
@@ -525,6 +537,7 @@ program.command("ask")
         budget_status: budget.status,
         budget_tokens: budget.tokens,
         prompt_chars: prompt.length,
+        ...record(),
         ...ledgerFields
       });
       process.stderr.write(`[dry-run] ${provider.commandLine} < <relay-payload>\n`);
@@ -551,13 +564,19 @@ program.command("ask")
         budget_tokens: budget.tokens,
         prompt_chars: prompt.length
       };
-      const result = await provider.sendPrompt(payload, { capture: options.measure }).catch((error: unknown) => {
+      const output: Buffer[] = [];
+      const recording = cfg.recording.enabled && cfg.audit.enabled;
+      const result = await provider.sendPrompt(payload, {
+        capture: options.measure,
+        ...(recording ? { onOutput: (chunk: Buffer) => { output.push(chunk); } } : {})
+      }).catch((error: unknown) => {
         // The provider never exited normally. Record that before the error ends the command.
         auditAppend(cfg, {
           ...callFields,
           ...(error instanceof ProviderError ? { provider_failure: error.failure } : {}),
           provider_exit_code: 1,
           duration_ms: Math.round(performance.now() - startedAt),
+          ...record(Buffer.concat(output).toString("utf8")),
           ...ledgerFields
         });
         throw error;
@@ -588,6 +607,7 @@ program.command("ask")
         provider_exit_code: exitCode,
         ...(result.failure ? { provider_failure: result.failure } : {}),
         duration_ms: durationMs,
+        ...record(Buffer.concat(output).toString("utf8")),
         ...ledgerFields,
         ...(usage ? {
           usage_source: "provider",
@@ -619,6 +639,7 @@ program.command("ask")
       budget_status: budget.status,
       budget_tokens: budget.tokens,
       prompt_chars: prompt.length,
+      ...record(),
       ...ledgerFields
     });
     console.log("---BEGIN RELAY PAYLOAD---");

@@ -9,17 +9,23 @@ import {
   measuredCacheHitRate,
   summarizePrefixStability
 } from "../audit/savings.js";
+import { readRecording } from "../audit/recording.js";
+import type { CallTextPart } from "../audit/recording.js";
 import { loadRelayConfig } from "../config/load-config.js";
 import { readRelayWorkspace, summarizeContextHealth } from "../workspace-context.js";
 import type { HealthFinding, RelayWorkspaceSnapshot } from "../workspace-context.js";
 import { changedPrefixParts, namePrefixParts } from "../context/prefix-parts.js";
-import { askFailed, describeEvent, eventDetails, failureOf, finite, text } from "./event-details.js";
+import { agentTurnText, createAgentLogReader } from "./agent-logs.js";
+import type { AgentTurn } from "./agent-logs.js";
+import { askFailed, describeEvent, describeTurn, eventDetails, failureOf, finite, text, turnDetails } from "./event-details.js";
 import type { EventDetailGroup, EventSummary } from "./event-details.js";
 
 const CONTEXT_REFRESH_MS = 10_000;
 const ANOMALY_WINDOW_MS = 10 * 60_000;
 const TREND_CALLS = 20;
 const ACTIVITY_ROWS = 50;
+const AGENT_REFRESH_MS = 4_000;
+const PREVIEW_CHARS = 160;
 
 export type StatusLevel = "healthy" | "warning" | "problem";
 
@@ -29,9 +35,34 @@ interface Issue {
   command?: string;
 }
 
+interface ActivityRow extends EventSummary {
+  id: string;
+  ts: string;
+  type: string;
+  /** Matches `sessions[].key`. */
+  session: string;
+  /** Start of the question. Null unless the user chose to record calls or show agent logs. */
+  preview: string | null;
+  /** Pass to `readText` for the full text; null when none was kept. */
+  text_id: string | null;
+  details: EventDetailGroup[];
+}
+
+export interface SessionSummary {
+  key: string;
+  source: "relay" | "claude" | "codex" | "none";
+  started: string;
+  calls: number;
+  failed: number;
+  /** Measured input over the session's calls; null when none was reported. */
+  input_tokens: number | null;
+  reused_share: number | null;
+}
+
 /**
- * Everything the dashboard page receives. Fields are picked one by one so that
- * diffs, prompts, file contents and semantic state can never reach the browser.
+ * Everything the dashboard page polls for. Fields are picked one by one so that diffs, file
+ * contents and semantic state never reach the browser this way. Questions and answers do so only
+ * through `preview` and `readText`, and only when recording or agent logs are turned on.
  */
 export interface DashboardData {
   status: { level: StatusLevel } & Issue;
@@ -58,7 +89,10 @@ export interface DashboardData {
     cost: null | { saved: number; price_per_million: number };
   };
   price_per_million: number | null;
-  activity: Array<{ id: string; ts: string; type: string; details: EventDetailGroup[] } & EventSummary>;
+  recording_enabled: boolean;
+  /** Rows are grouped by session; the session with the latest activity comes first. */
+  activity: ActivityRow[];
+  sessions: SessionSummary[];
 }
 
 export interface DashboardOptions {
@@ -66,6 +100,8 @@ export interface DashboardOptions {
   inputCostPerMillion?: number;
   now?: () => number;
   readWorkspace?: typeof readRelayWorkspace;
+  /** Also show this folder's Claude Code and Codex conversations. */
+  agentLogs?: boolean;
 }
 
 /** Damaged or hand-edited lines can parse as JSON without being events. */
@@ -87,6 +123,7 @@ interface Workspace {
   snapshot: RelayWorkspaceSnapshot | null;
   initialized: boolean;
   auditEnabled: boolean;
+  recordingEnabled: boolean;
 }
 
 function buildStatus(events: AuditEvent[], workspace: Workspace, logError: boolean, now: number): DashboardData["status"] {
@@ -154,10 +191,69 @@ function previousAsks(asks: AuditEvent[]): Map<AuditEvent, AuditEvent> {
   return previous;
 }
 
+const NO_SESSION = "none";
+const CALLS = new Set(["ask", "mcp_call", "budget_blocked"]);
+const preview = (question: string): string => question.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS);
+
+function summarizeSession(key: string, source: SessionSummary["source"], started: string, calls: EventSummary[]): SessionSummary {
+  const measured = calls.flatMap(({ input, reused_share }) => (input?.measured ? [{ tokens: input.tokens, reused: (reused_share ?? 0) * input.tokens }] : []));
+  const total = measured.reduce((sum, call) => sum + call.tokens, 0);
+  return {
+    key, source, started,
+    calls: calls.length,
+    failed: calls.filter((call) => call.failed).length,
+    input_tokens: total > 0 ? total : null,
+    reused_share: total > 0 ? measured.reduce((sum, call) => sum + call.reused, 0) / total : null
+  };
+}
+
+function buildActivity(
+  events: AuditEvent[],
+  turns: AgentTurn[],
+  questionOf: (recordingId: unknown) => string | null,
+  details: (e: AuditEvent) => EventDetailGroup[]
+): Pick<DashboardData, "activity" | "sessions"> {
+  const sessionOf = (e: AuditEvent): string => text(e.session_id) || NO_SESSION;
+  const turnSession = (turn: AgentTurn): string => `${turn.agent}|${turn.session}`;
+  // Hooks start a session each time an agent opens, so most sessions hold no calls. Leave those out.
+  const current = events.at(-1);
+  const busy = new Set(events.filter((e) => !e.event.startsWith("session_")).map(sessionOf));
+  if (current) busy.add(sessionOf(current));
+  const newest = [
+    ...events.filter((e) => busy.has(sessionOf(e))).slice(-ACTIVITY_ROWS).reverse().map((e) => ({ ts: e.ts, session: sessionOf(e), row: (): ActivityRow => {
+      const question = questionOf(e.recording_id);
+      return {
+        // Stable across polls, so the page can keep an entry open while new ones arrive.
+        id: [e.ts, text(e.event, 30), text(e.session_id)].join("|"),
+        ts: e.ts, type: text(e.event, 30), session: sessionOf(e),
+        preview: question === null ? null : preview(question),
+        text_id: question === null ? null : text(e.recording_id),
+        ...describeEvent(e), details: details(e)
+      };
+    } })),
+    ...turns.map((turn) => ({ ts: turn.startedAt, session: turnSession(turn), row: (): ActivityRow => ({
+      id: turn.id, ts: turn.startedAt, type: turn.agent, session: turnSession(turn),
+      preview: turn.automatic ? null : preview(turn.question), text_id: turn.id,
+      ...describeTurn(turn), details: turnDetails(turn)
+    }) }))
+  ].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, ACTIVITY_ROWS);
+
+  const keys = [...new Set(newest.map((entry) => entry.session))];
+  return {
+    activity: keys.flatMap((key) => newest.filter((entry) => entry.session === key).map((entry) => entry.row())),
+    sessions: keys.map((key) => {
+      const own = turns.filter((turn) => turnSession(turn) === key);
+      if (own.length > 0) return summarizeSession(key, own[0].agent, own[0].startedAt, own.map(describeTurn));
+      const inSession = events.filter((e) => sessionOf(e) === key);
+      return summarizeSession(key, key === NO_SESSION ? "none" : "relay", inSession[0].ts, inSession.filter((e) => CALLS.has(e.event)).map(describeEvent));
+    })
+  };
+}
+
 export function buildDashboardData(
   events: AuditEvent[],
   workspace: Workspace,
-  options: { inputCostPerMillion?: number; logError?: boolean; now: number }
+  options: { inputCostPerMillion?: number; logError?: boolean; now: number; turns?: AgentTurn[]; questionOf?: (recordingId: unknown) => string | null }
 ): DashboardData {
   const price = options.inputCostPerMillion;
   const pricing = {
@@ -226,23 +322,22 @@ export function buildDashboardData(
       }
       : null,
     price_per_million: price ?? null,
-    activity: events.slice(-ACTIVITY_ROWS).reverse()
-      .map((e) => ({
-        // Stable across polls, so the page can keep an entry open while new ones arrive.
-        id: [e.ts, text(e.event, 30), text(e.session_id)].join("|"),
-        ts: e.ts,
-        type: text(e.event, 30),
-        ...describeEvent(e),
-        details: eventDetails(e, previous.get(e), price)
-      }))
+    recording_enabled: workspace.recordingEnabled,
+    ...buildActivity(events, options.turns ?? [], options.questionOf ?? (() => null), (e) => eventDetails(e, previous.get(e), price))
   };
+}
+
+export interface DashboardSource {
+  (): DashboardData;
+  /** The full text behind a row's `text_id`, or null when it is unknown or gone. */
+  readText(id: string): CallTextPart[] | null;
 }
 
 /**
  * Stateful reader for a polling server. The log is reparsed only when it changes and the
  * git-based context at most every 10 seconds. File watching is avoided: it misses changes on /mnt/c.
  */
-export function createDashboardSource(options: DashboardOptions): () => DashboardData {
+export function createDashboardSource(options: DashboardOptions): DashboardSource {
   const { cwd, inputCostPerMillion } = options;
   const now = options.now ?? Date.now;
   const readWorkspace = options.readWorkspace ?? readRelayWorkspace;
@@ -254,6 +349,23 @@ export function createDashboardSource(options: DashboardOptions): () => Dashboar
   let logError = false;
   let workspace: Workspace | null = null;
   let workspaceReadAt = 0;
+  const readAgentLogs = options.agentLogs ? createAgentLogReader(cwd) : () => [];
+  let turns: AgentTurn[] = [];
+  let turnsReadAt = -Infinity;
+  const questions = new Map<string, string>();
+
+  /** Each file is parsed once; after that only its existence is checked. */
+  function questionOf(id: unknown): string | null {
+    if (typeof id !== "string") return null;
+    const known = questions.get(id);
+    if (known !== undefined && existsSync(join(relayDir, "recordings", `${id}.json`))) return known;
+    questions.delete(id);
+    const parts = readRecording(relayDir, id);
+    if (!parts) return null;
+    const question = preview(text(parts.find((part) => part.title === "Question")?.text, 1_000));
+    questions.set(id, question);
+    return question;
+  }
 
   function refreshLog(): void {
     let key = "missing";
@@ -278,21 +390,34 @@ export function createDashboardSource(options: DashboardOptions): () => Dashboar
   function loadWorkspace(): Workspace {
     const initialized = existsSync(relayDir);
     let auditEnabled = true;
+    let recordingEnabled = false;
     let snapshot: RelayWorkspaceSnapshot | null = null;
     if (initialized) {
       // An invalid config loads as the defaults and is reported by the config health check.
-      auditEnabled = loadRelayConfig(relayDir).value.audit.enabled;
+      const { audit, recording } = loadRelayConfig(relayDir).value;
+      auditEnabled = audit.enabled;
+      recordingEnabled = audit.enabled && recording.enabled;
       try { snapshot = readWorkspace({ cwd }); } catch { /* reported as a problem */ }
     }
-    return { snapshot, initialized, auditEnabled };
+    return { snapshot, initialized, auditEnabled, recordingEnabled };
   }
 
-  return () => {
+  const read = (): DashboardData => {
     refreshLog();
     if (!workspace || now() - workspaceReadAt >= CONTEXT_REFRESH_MS) {
       workspace = loadWorkspace();
       workspaceReadAt = now();
     }
-    return buildDashboardData(events, workspace, { inputCostPerMillion, logError, now: now() });
+    if (now() - turnsReadAt >= AGENT_REFRESH_MS) {
+      turns = readAgentLogs();
+      turnsReadAt = now();
+    }
+    return buildDashboardData(events, workspace, { inputCostPerMillion, logError, now: now(), turns, questionOf });
   };
+  return Object.assign(read, {
+    readText(id: string): CallTextPart[] | null {
+      const turn = turns.find((t) => t.id === id);
+      return turn ? agentTurnText(turn) : readRecording(relayDir, id);
+    }
+  });
 }

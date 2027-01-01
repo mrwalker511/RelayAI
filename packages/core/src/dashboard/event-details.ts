@@ -6,6 +6,7 @@ import {
   isUsageEvent,
   measuredCacheHitRate
 } from "../audit/savings.js";
+import type { AgentTurn } from "./agent-logs.js";
 import { changedPrefixParts, namePrefixParts } from "../context/prefix-parts.js";
 import { isProviderFailure, PROVIDER_FAILURES } from "../providers/failures.js";
 
@@ -21,7 +22,7 @@ export const text = (value: unknown, max = 60): string => (typeof value === "str
 export const askFailed = (e: AuditEvent): boolean => (finite(e.provider_exit_code) ?? 0) !== 0;
 
 const count = (n: number): string => n.toLocaleString("en-US");
-const seconds = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+const seconds = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)}m ${Math.floor(ms / 1000) % 60}s`);
 
 const promptTokens = (e: AuditEvent): number =>
   inputTokenSum(e.usage_input_tokens, e.usage_cached_input_tokens, e.usage_cache_creation_tokens);
@@ -93,6 +94,52 @@ export function describeEvent(e: AuditEvent): EventSummary {
   };
 }
 
+const turnInput = ({ usage }: AgentTurn): number => usage.fresh + usage.cached + usage.written;
+
+export function describeTurn(turn: AgentTurn): EventSummary {
+  const tokens = turnInput(turn);
+  const tools = turn.tools.length;
+  return {
+    result: [turn.automatic ? "Background event" : "", turn.model, tools > 0 ? `${count(tools)} tool ${tools === 1 ? "call" : "calls"}` : ""].filter(Boolean).join(", "),
+    failed: false,
+    duration_ms: Math.max(0, Date.parse(turn.endedAt) - Date.parse(turn.startedAt)) || null,
+    input: tokens > 0 ? { tokens, measured: true } : null,
+    reused_share: tokens > 0 ? turn.usage.cached / tokens : null
+  };
+}
+
+export function turnDetails(turn: AgentTurn): EventDetailGroup[] {
+  const { usage, tools } = turn;
+  const used = new Map<string, number>();
+  for (const { name } of tools) used.set(name, (used.get(name) ?? 0) + 1);
+  const { duration_ms, reused_share } = describeTurn(turn);
+  const groups: EventDetailGroup[] = [{
+    title: "Call",
+    rows: [
+      { label: "Agent", value: turn.agent === "claude" ? "Claude Code" : "Codex" },
+      { label: "Model", value: turn.model || "Not reported" },
+      { label: "Question to last reply", value: duration_ms === null ? "Not known" : seconds(duration_ms) }
+    ]
+  }];
+  if (reused_share !== null) {
+    groups.push({
+      title: "Tokens used, all steps", basis: "measured",
+      rows: [
+        { label: "Input, total", value: count(turnInput(turn)) },
+        { label: "Reused from cache", value: count(usage.cached) },
+        { label: "Saved to cache", value: count(usage.written) },
+        { label: "Other new input", value: count(usage.fresh) },
+        { label: "Answer", value: count(usage.output) },
+        { label: "Share reused", value: `${Math.floor(reused_share * 100)}%` }
+      ]
+    });
+  }
+  if (used.size > 0) {
+    groups.push({ title: "Tools used", rows: [...used].sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label: label.slice(0, 80), value: count(n) })) });
+  }
+  return groups;
+}
+
 const difference = (now: number, before: number, more: string, less: string, show: (n: number) => string): string =>
   now === before ? "The same" : `${show(Math.abs(now - before))} ${now > before ? more : less}`;
 
@@ -144,7 +191,7 @@ export function eventDetails(e: AuditEvent, previous?: AuditEvent, inputCostPerM
       ? (e.ok === true ? "Succeeded" : e.ok === false ? "Failed" : undefined)
       : exitCode === undefined ? undefined : exitCode === 0 ? "Succeeded" : `Failed with exit code ${exitCode}`],
     ["Duration", ms === undefined ? undefined : seconds(ms)],
-    ["Your prompt", finite(e.prompt_chars) === undefined ? undefined : `${tokens(e.prompt_chars)} characters, text not logged`]
+    ["Your prompt", finite(e.prompt_chars) === undefined ? undefined : `${tokens(e.prompt_chars)} characters`]
   ]);
 
   add("Compared with the last successful call", previous ? comparison(e, previous) : []);

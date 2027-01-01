@@ -499,6 +499,78 @@ $5.34; it actually cost $1.46. Relay&#39;s prefix was identical in
 every call, but see the caveats below: at the time, that most likely did not let
 Claude reuse it between separate questions.</p>
 <hr>
+<h2>With and without Relay</h2>
+<p><code>pnpm run bench:live</code> answers the question the two tiers above cannot: does Relay
+beat plain Claude Code? It has not been run on a real account yet, so there are no
+results here.</p>
+<p>It gives 20 fixed tasks to both sides: 8 questions about this codebase, 6 reviews of
+changes with one planted bug, and 6 planted bugs to fix. Scripts grade every answer.
+Both sides use the same model, tools, permissions, and starting files, and both read
+the project&#39;s <code>AGENTS.md</code>. Personal settings, hooks, memory, and MCP servers are left out.</p>
+<pre><code class="language-bash">pnpm build
+pnpm run bench:live                      # print the plan, send nothing
+pnpm run bench:live -- --run --limit 3   # short trial, no verdict
+pnpm run bench:live -- --run             # the full comparison
+</code></pre>
+<p><code>--run</code> makes real calls on your Claude account: 40 for the full comparison, plus one
+warm-up call. Costs are the list-price figures Claude Code reports, also on a subscription.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>--model</code></td>
+<td><code>sonnet</code></td>
+<td>Claude model for both sides</td>
+</tr>
+<tr>
+<td><code>--context</code></td>
+<td><code>hierarchical</code></td>
+<td>What Relay puts in its static block: <code>hierarchical</code>, <code>sigmap</code>, or <code>none</code></td>
+</tr>
+<tr>
+<td><code>--repeat</code></td>
+<td><code>1</code></td>
+<td>Times to run each task. More repeats give a clearer answer and cost more</td>
+</tr>
+<tr>
+<td><code>--limit</code></td>
+<td><code>20</code></td>
+<td>Run only the first tasks</td>
+</tr>
+<tr>
+<td><code>--max-cost</code></td>
+<td><code>10</code></td>
+<td>Start no new task once this many dollars are spent. The tasks already running can go over it</td>
+</tr>
+<tr>
+<td><code>--results</code></td>
+<td>new file in <code>.relay/bench/</code></td>
+<td>Where calls are saved. Name an existing file to continue it</td>
+</tr>
+</tbody></table>
+<h3>The rules, fixed before the first run</h3>
+<ul>
+<li><strong>Worth it:</strong> Relay is at least 10% cheaper, the likely range is entirely above zero,
+and it fails at most 5% of tasks more than plain Claude.</li>
+<li><strong>Not worth it:</strong> even the best end of the likely range is below 10%, or Relay fails more than that.</li>
+<li><strong>Unclear:</strong> anything else, or an unfinished run.</li>
+</ul>
+<p>The likely range is a 95% bootstrap interval: the saving is worked out again 4,000 times
+from random draws of the tasks, which shows how much it depends on a few of them.</p>
+<h3>What it does not show</h3>
+<ul>
+<li>The tasks are about Relay&#39;s own code, and its hierarchical context topics were written
+for this repository. That favours Relay, so a loss here means more than a win.</li>
+<li>Each task is a single question. Long conversations, where Claude Code already reuses
+its own history, are not covered.</li>
+<li>Twenty tasks can show a large difference, not a small one.</li>
+</ul>
+<hr>
 <h2>Caveats — read before quoting</h2>
 <ul>
 <li><strong>No control run without Relay.</strong> The measured 72.7% compares the billed

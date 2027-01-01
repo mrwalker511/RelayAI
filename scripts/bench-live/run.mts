@@ -20,8 +20,8 @@ import type { Edit, FixTask, Task } from "./tasks.mjs";
 import { buildReport, formatReport } from "./verdict.mjs";
 import type { Call, Side } from "./verdict.mjs";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const RELAY = join(REPO, "packages/cli/dist/index.js");
+export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+export const RELAY = join(REPO, "packages/cli/dist/index.js");
 const CONTEXTS = ["hierarchical", "sigmap", "none"];
 const CALL_TIMEOUT_MS = 310_000; // Just above Relay's own limit of 300 seconds.
 const READ_ONLY = ["git diff", "git status", "git log", "git show", "ls", "cat", "head", "tail", "grep", "rg", "wc"];
@@ -38,13 +38,13 @@ const claudeArgs = (model: string): string[] => [
   "-p"
 ];
 
-function childEnv(): NodeJS.ProcessEnv {
+export function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
   for (const name of ["CLAUDECODE", "RELAY_INSIDE_CALL", "RELAY_BASE_CONFIG"]) delete env[name];
   return env;
 }
 
-const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+export const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const relay = (cwd: string, ...args: string[]): string => execFileSync(process.execPath, [RELAY, ...args], { cwd, env: childEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 function applyEdit(project: string, { file, find, put }: Edit): void {
@@ -128,10 +128,10 @@ interface Outcome {
   durationMs: number;
 }
 
-function start(command: string, args: string[], cwd: string, input: string): Promise<Outcome> {
+export function start(command: string, args: string[], cwd: string, input: string, env: NodeJS.ProcessEnv = {}): Promise<Outcome> {
   return new Promise((done, fail) => {
     const startedAt = performance.now();
-    const child = spawn(command, args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], timeout: CALL_TIMEOUT_MS });
+    const child = spawn(command, args, { cwd, env: { ...childEnv(), ...env }, stdio: ["pipe", "pipe", "pipe"], timeout: CALL_TIMEOUT_MS });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });
@@ -176,21 +176,22 @@ interface Settings {
   relay: string;
 }
 
-function readResults(path: string, settings: Settings): Call[] {
+/** Opens a results file, or starts a new one. Its first line holds the settings, which must not change. */
+export function readResults<T, S extends object>(path: string, settings: S): T[] {
   if (!existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify({ settings })}\n`);
     return [];
   }
   const [first, ...rest] = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  const changed = (Object.keys(settings) as Array<keyof Settings>).filter((key) => first.settings?.[key] !== settings[key]);
+  const changed = (Object.keys(settings) as Array<keyof S & string>).filter((key) => first.settings?.[key] !== settings[key]);
   if (changed.length > 0) {
     throw new Error(`${path} was made with different settings (${changed.map((key) => `${key}: ${first.settings?.[key]}, now ${settings[key]}`).join("; ")}). Start a new file.`);
   }
   return rest;
 }
 
-function positive(name: string, text: string, whole = true): number {
+export function positive(name: string, text: string, whole = true): number {
   const value = Number(text);
   if (!(value > 0) || (whole && !Number.isInteger(value))) throw new Error(`--${name} needs a ${whole ? "whole " : ""}number above 0.`);
   return value;
@@ -229,7 +230,7 @@ async function main(): Promise<void> {
     relay: git(REPO, "rev-parse", "--short", "HEAD") + (git(REPO, "status", "--porcelain", "--", "packages") ? " with local changes" : "")
   };
   const path = resolve(values.results ?? join(REPO, ".relay/bench", `live-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`));
-  const calls = readResults(path, settings);
+  const calls = readResults<Call, Settings>(path, settings);
   const resume = `pnpm run bench:live -- --run --model ${model} --context ${context} --repeat ${repeat} --limit ${tasks.length} --max-cost ${maxCost} --results ${path}`;
   console.log(`Results: ${path}\n`);
 

@@ -198,6 +198,7 @@ relay ask "Review my current changes" --provider llama.cpp
 | `LLAMA_API_URL` | Server address. Defaults to `http://localhost:8080` |
 | `LLAMA_API_KEY` | Key, if the server was started with `--api-key` |
 | `LLAMA_MODEL` | Model name, if the server offers more than one |
+| `LLAMA_THINKING` | `on` or `off`, for models that can think before they answer, such as Qwen3 and Gemma 4. Off is much faster. Unset leaves it to the server |
 
 Notes:
 

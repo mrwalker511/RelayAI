@@ -21,7 +21,8 @@
     "clean": "rm -rf packages/*/dist",
     "bench": "tsx scripts/bench.ts",
     "bench:live": "tsx scripts/bench-live/run.mts",
-    "bench:live:test": "node --import tsx --test scripts/bench-live/bench-live.test.mts"
+    "bench:local": "tsx scripts/bench-live/local.mts",
+    "bench:test": "node --import tsx --test scripts/bench-live/*.test.mts"
   },
   "pnpm": {
     "overrides": {

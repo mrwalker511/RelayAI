@@ -4,8 +4,8 @@
  * answer to stdout. With --report-usage it also writes token usage as JSON to
  * file descriptor 3, a private pipe that `relay ask --measure` reads.
  *
- * Environment: LLAMA_API_URL (default http://localhost:8080), LLAMA_API_KEY and
- * LLAMA_MODEL (both optional).
+ * Environment: LLAMA_API_URL (default http://localhost:8080), and optionally
+ * LLAMA_API_KEY, LLAMA_MODEL and LLAMA_THINKING ("on" or "off").
  */
 import { writeSync } from "node:fs";
 import { ADAPTER_EXIT_CODES } from "./failures.js";
@@ -57,8 +57,17 @@ async function* readEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<Stre
   }
 }
 
+/** Asks the model's chat template to think first, or not to. Unset leaves the server's choice. */
+function thinkingOption(): object {
+  const setting = process.env.LLAMA_THINKING;
+  if (!setting) return {};
+  if (setting !== "on" && setting !== "off") throw new Error(`LLAMA_THINKING must be "on" or "off", not "${setting}".`);
+  return { chat_template_kwargs: { enable_thinking: setting === "on" } };
+}
+
 async function connect(url: string, payload: string): Promise<Response> {
   const { LLAMA_API_KEY: apiKey, LLAMA_MODEL: model } = process.env;
+  const thinking = thinkingOption();
   try {
     return await fetch(`${url}/v1/chat/completions`, {
       method: "POST",
@@ -68,6 +77,7 @@ async function connect(url: string, payload: string): Promise<Response> {
       },
       body: JSON.stringify({
         ...(model ? { model } : {}),
+        ...thinking,
         messages: [{ role: "user", content: payload }],
         stream: true,
         stream_options: { include_usage: true },

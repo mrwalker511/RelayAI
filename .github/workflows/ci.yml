@@ -33,7 +33,7 @@ jobs:
           node packages/cli/dist/index.js init
           node packages/cli/dist/index.js session start
           pnpm run bench
-      # Checks the tasks, grading and verdict with a stand-in for Claude. Calls no provider.
-      - name: Live benchmark self-test
-        run: pnpm run bench:live:test
+      # Check the tasks, grading and reports with stand-ins for the models. No provider is called.
+      - name: Benchmark self-tests
+        run: pnpm run bench:test
       - run: pnpm pack:check

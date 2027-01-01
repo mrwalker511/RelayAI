@@ -135,6 +135,56 @@ Claude reuse it between separate questions.
 
 ---
 
+## With and without Relay
+
+`pnpm run bench:live` answers the question the two tiers above cannot: does Relay
+beat plain Claude Code? It has not been run on a real account yet, so there are no
+results here.
+
+It gives 20 fixed tasks to both sides: 8 questions about this codebase, 6 reviews of
+changes with one planted bug, and 6 planted bugs to fix. Scripts grade every answer.
+Both sides use the same model, tools, permissions, and starting files, and both read
+the project's `AGENTS.md`. Personal settings, hooks, memory, and MCP servers are left out.
+
+```bash
+pnpm build
+pnpm run bench:live                      # print the plan, send nothing
+pnpm run bench:live -- --run --limit 3   # short trial, no verdict
+pnpm run bench:live -- --run             # the full comparison
+```
+
+`--run` makes real calls on your Claude account: 40 for the full comparison, plus one
+warm-up call. Costs are the list-price figures Claude Code reports, also on a subscription.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--model` | `sonnet` | Claude model for both sides |
+| `--context` | `hierarchical` | What Relay puts in its static block: `hierarchical`, `sigmap`, or `none` |
+| `--repeat` | `1` | Times to run each task. More repeats give a clearer answer and cost more |
+| `--limit` | `20` | Run only the first tasks |
+| `--max-cost` | `10` | Start no new task once this many dollars are spent. The tasks already running can go over it |
+| `--results` | new file in `.relay/bench/` | Where calls are saved. Name an existing file to continue it |
+
+### The rules, fixed before the first run
+
+- **Worth it:** Relay is at least 10% cheaper, the likely range is entirely above zero,
+  and it fails at most 5% of tasks more than plain Claude.
+- **Not worth it:** even the best end of the likely range is below 10%, or Relay fails more than that.
+- **Unclear:** anything else, or an unfinished run.
+
+The likely range is a 95% bootstrap interval: the saving is worked out again 4,000 times
+from random draws of the tasks, which shows how much it depends on a few of them.
+
+### What it does not show
+
+- The tasks are about Relay's own code, and its hierarchical context topics were written
+  for this repository. That favours Relay, so a loss here means more than a win.
+- Each task is a single question. Long conversations, where Claude Code already reuses
+  its own history, are not covered.
+- Twenty tasks can show a large difference, not a small one.
+
+---
+
 ## Caveats — read before quoting
 
 - **No control run without Relay.** The measured 72.7% compares the billed

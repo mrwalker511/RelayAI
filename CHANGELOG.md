@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/BENCHMARKS.md`: complete reproduction steps and additional caveats about what the figures do not show.
 
 ### Added
+- `pnpm run bench:live`: compares Claude Code with and without Relay on 20 fixed tasks, by cost, time, and correct answers
 - `relay dashboard --agent-logs` shows recent Claude Code and Codex conversations from the project folder, with measured tokens and tool calls
 - `recording` setting: keeps the question, answer, and full prompt of recent `relay ask` calls for the dashboard. Off by default
 - The dashboard groups its list by session, with calls, failures, tokens, and cache reuse for each

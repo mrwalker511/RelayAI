@@ -22,7 +22,7 @@
     "bench": "tsx scripts/bench.ts",
     "bench:live": "tsx scripts/bench-live/run.mts",
     "bench:local": "tsx scripts/bench-live/local.mts",
-    "bench:test": "node --import tsx --test scripts/bench-live/*.test.mts"
+    "bench:test": "node --import tsx --test --test-concurrency=1 scripts/bench-live/*.test.mts"
   },
   "pnpm": {
     "overrides": {

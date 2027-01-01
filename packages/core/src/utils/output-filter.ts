@@ -88,7 +88,8 @@ export function filterOutput(raw: string, opts: FilterOptions = {}): string {
 
   if (lines.length > maxLines) {
     // Preserve failure lines unconditionally so they are never truncated away
-    const FAILURE_RE = /\b(FAIL(?:ED)?|Error:|AssertionError|not ok)\b|[✗×]/i;
+    // The error part covers "TypeError: x", "error TS2322: x", "error[E0382]: x" and "Error [ERR_X]: x".
+    const FAILURE_RE = /\b(FAIL(?:ED)?|AssertionError|not ok)\b|error(?:\s+TS\d+|\s*\[\w+\])?:|[✗×]/i;
     const failureIndices = new Set(
       lines.map((l, i) => (FAILURE_RE.test(l) ? i : -1)).filter(i => i >= 0)
     );

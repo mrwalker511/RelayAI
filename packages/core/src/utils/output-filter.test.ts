@@ -96,3 +96,20 @@ test("preserves FAILED and AssertionError lines from truncation", () => {
   assert.ok(out.includes("FAILED: test suite blew up"), "FAILED line must survive");
   assert.ok(out.includes("AssertionError: expected 1 to equal 2"), "AssertionError line must survive");
 });
+
+test("preserves error lines that do not also say failed", () => {
+  const errors = [
+    "Error: connection refused",
+    "TypeError: x is not a function",
+    "src/a.ts(3,5): error TS2322: Type 'string' is not assignable",
+    "error[E0382]: borrow of moved value",
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find module",
+    "Uncaught Error:"
+  ];
+  const lines = Array.from({ length: 400 }, (_, i) => `line ${i}`);
+  lines.splice(200, 0, ...errors, "Found 0 errors. Watching for file changes.");
+  const out = filterOutput(lines.join("\n"), { maxLines: 50 }).split("\n");
+
+  for (const error of errors) assert.ok(out.includes(error), `must survive: ${error}`);
+  assert.ok(!out.includes("Found 0 errors. Watching for file changes."), "a count of zero errors is not a failure");
+});

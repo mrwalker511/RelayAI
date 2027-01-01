@@ -310,6 +310,7 @@
 </ul>
 <h3>Fixed</h3>
 <ul>
+<li><code>filterOutput</code> keeps lines such as <code>Error: x</code>, <code>TypeError: x</code>, and <code>error TS2322: x</code> when it shortens long output. Before, it could drop them unless they also said &quot;failed&quot;</li>
 <li>Prompt caching now works between separate <code>relay ask --provider claude</code> calls. Relay sends the stable part of the prompt as an added system prompt, which Claude Code marks for caching. Before, it arrived in the same block as the question and was paid for again on every new question. Needs a Claude Code version with <code>--append-system-prompt-file</code></li>
 <li><code>relay gc run</code> no longer starts itself again without end when it runs Claude in a project whose stop hook runs <code>relay gc run</code>. <code>gc run</code> and <code>session start</code> now do nothing inside an agent that Relay started</li>
 <li>Long-running processes no longer keep every text they have counted tokens for in memory</li>

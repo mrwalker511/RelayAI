@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
-import { basename } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RelayConfig } from "../config/relay-config.js";
 import { adapterFailure, ProviderError } from "./failures.js";
+import { providerEnv } from "./nested-call.js";
 import type { ProviderAdapter, ProviderResult, SendPromptOptions } from "./provider.js";
 
 const LLAMA_ADAPTER = fileURLToPath(new URL("./llama-adapter.js", import.meta.url));
@@ -37,6 +40,36 @@ export function assertModelSupportsGeneration(model: string): void {
       `Model '${model}' does not support text generation. Configure routing.gc with a generative local model.`
     );
   }
+}
+
+/**
+ * Claude options that rule out sending the prefix as an added system prompt: the
+ * command sets its own, or it resumes a conversation, which keeps its old one.
+ */
+const CLAUDE_KEEPS_OWN_SYSTEM_PROMPT =
+  /^(--(append-)?system-prompt|--continue$|--resume(=|$)|--from-pr(=|$)|-[cr]$)/;
+
+/** Writes text to a private temporary file. The returned function removes it, as does Ctrl+C. */
+function writeTempFile(text: string): { path: string; remove: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "relay-"));
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const remove = () => {
+    for (const signal of signals) process.off(signal, onSignal);
+    rmSync(dir, { recursive: true, force: true });
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    remove();
+    process.kill(process.pid, signal);
+  };
+  for (const signal of signals) process.on(signal, onSignal);
+  const path = join(dir, "stable-prefix.md");
+  try {
+    writeFileSync(path, text, { mode: 0o600 });
+  } catch (error) {
+    remove();
+    throw error;
+  }
+  return { path, remove };
 }
 
 /** The reader of our own output left early, as in `relay ask ... | head`. The call still finishes. */
@@ -89,18 +122,44 @@ export class ShellProvider implements ProviderAdapter {
     return this;
   }
 
+  /**
+   * Whether the stable prefix goes in the system prompt. Claude Code sends stdin as
+   * one block that it never marks for caching, so a prefix left there is paid for
+   * again on every new question. Its system prompt is marked.
+   */
+  get sendsPrefixSeparately(): boolean {
+    return basename(this.command) === "claude"
+      && !this.args.some((a) => a.includes(PROMPT_PLACEHOLDER) || CLAUDE_KEEPS_OWN_SYSTEM_PROMPT.test(a));
+  }
+
   async sendPrompt(payload: string, opts: SendPromptOptions = {}): Promise<ProviderResult> {
+    const { stablePrefix, ...rest } = opts;
+    if (!stablePrefix || !this.sendsPrefixSeparately || !payload.startsWith(stablePrefix)) {
+      return this.run(this.args, payload, rest);
+    }
+    // A file, because one command-line argument is limited to 128 KB on Linux.
+    const file = writeTempFile(stablePrefix);
+    try {
+      const args = ["--append-system-prompt-file", file.path, ...this.args];
+      return await this.run(args, payload.slice(stablePrefix.length).trimStart(), rest);
+    } finally {
+      file.remove();
+    }
+  }
+
+  private async run(templateArgs: string[], payload: string, opts: SendPromptOptions): Promise<ProviderResult> {
     // Providers with a {prompt} placeholder receive the payload as an argv
     // element (no shell -> injection-safe); stdin is then left empty.
-    const usesPlaceholder = this.args.some((a) => a.includes(PROMPT_PLACEHOLDER));
+    const usesPlaceholder = templateArgs.some((a) => a.includes(PROMPT_PLACEHOLDER));
     const args = usesPlaceholder
-      ? this.args.map((a) => a.split(PROMPT_PLACEHOLDER).join(payload))
-      : this.args;
+      ? templateArgs.map((a) => a.split(PROMPT_PLACEHOLDER).join(payload))
+      : templateArgs;
     const hasUsagePipe = this.args[0] === LLAMA_ADAPTER && this.args.includes(REPORT_USAGE);
     const usageInStdout = opts.capture === true && !hasUsagePipe;
     const copyStdout = usageInStdout || opts.onOutput !== undefined;
     return new Promise((resolve, reject) => {
       const child = spawn(this.command, args, {
+        env: providerEnv(),
         stdio: ["pipe", copyStdout ? "pipe" : "inherit", "inherit", ...(hasUsagePipe ? ["pipe" as const] : [])]
       });
       const chunks: Buffer[] = [];

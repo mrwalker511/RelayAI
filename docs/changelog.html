@@ -309,6 +309,8 @@
 </ul>
 <h3>Fixed</h3>
 <ul>
+<li>Prompt caching now works between separate <code>relay ask --provider claude</code> calls. Relay sends the stable part of the prompt as an added system prompt, which Claude Code marks for caching. Before, it arrived in the same block as the question and was paid for again on every new question. Needs a Claude Code version with <code>--append-system-prompt-file</code></li>
+<li><code>relay gc run</code> no longer starts itself again without end when it runs Claude in a project whose stop hook runs <code>relay gc run</code>. <code>gc run</code> and <code>session start</code> now do nothing inside an agent that Relay started</li>
 <li>Long-running processes no longer keep every text they have counted tokens for in memory</li>
 <li>Going over the confirmation limit is no longer reported as going over the warning limit</li>
 <li>Hierarchical context no longer loads the git notes for every diff. The <code>diff --git</code> header itself counted as a match; now only file paths and content do</li>

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { providerEnv } from "../providers/nested-call.js";
 import { estimateTokens } from "../tokens/tokenizer.js";
 import type { SemanticState } from "./semantic-state.js";
 
@@ -31,7 +32,7 @@ const GC_SYSTEM_PROMPT =
 
 async function shellCapture(command: string, args: string[], stdin: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(command, args, { env: providerEnv(), stdio: ["pipe", "pipe", "inherit"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     child.stdin.on("error", (err: NodeJS.ErrnoException) => {

@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createShellProvider, resolveProviderName, ShellProvider } from "./shell-provider.js";
@@ -208,4 +211,56 @@ test("onOutput receives the whole answer even when the reader of our output leav
   const run = spawnSync("sh", ["-c", '"$0" --input-type=module -e "$1" | head -c 1', process.execPath, script], { encoding: "utf8" });
   assert.equal(run.stdout, "x");
   assert.equal(run.stderr, "[0,20000]");
+});
+
+/** A stand-in `claude` that reports how it was called, and the directory it lives in. */
+function fakeClaude(): string {
+  const dir = mkdtempSync(join(tmpdir(), "relay-fake-claude-"));
+  const path = join(dir, "claude");
+  writeFileSync(path, `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const at = args.indexOf("--append-system-prompt-file");
+const file = at < 0 ? null : args[at + 1];
+console.log(JSON.stringify({ args, file, system: file && fs.readFileSync(file, "utf8"), stdin: fs.readFileSync(0, "utf8") }));
+if (args.includes("--fail")) process.exit(3);
+`, { mode: 0o755 });
+  return path;
+}
+
+const PREFIX = "<STATIC_BLOCK>\nrules\n</STATIC_BLOCK>";
+const callClaude = async (args: string[], question = "q1") => {
+  const result = await new ShellProvider("claude", fakeClaude(), args)
+    .sendPrompt(`${PREFIX}\n\n${question}`, { capture: true, stablePrefix: PREFIX });
+  return { ...JSON.parse(result.capturedOutput!), exitCode: result.exitCode };
+};
+
+test("claude gets the stable prefix as a system prompt and only the rest on stdin", async () => {
+  const first = await callClaude(["--model", "m"]);
+  const second = await callClaude(["--model", "m"], "q2");
+  assert.equal(first.system, PREFIX);
+  assert.equal(second.system, first.system);
+  assert.deepEqual([first.stdin, second.stdin], ["q1", "q2"]);
+  assert.deepEqual(first.args.slice(2), ["--model", "m"]);
+});
+
+test("the stable prefix file is removed after success and after failure", async () => {
+  for (const args of [[], ["--fail"]]) {
+    const call = await callClaude(args);
+    assert.equal(call.exitCode, args.length ? 3 : 0);
+    assert.equal(existsSync(call.file), false);
+  }
+});
+
+test("claude keeps the whole prompt on stdin when a system prompt would be lost or clash", async () => {
+  for (const args of [["--continue"], ["-c"], ["-r", "id"], ["--resume=id"], ["--system-prompt", "x"], ["--append-system-prompt=x"]]) {
+    const call = await callClaude(args);
+    assert.equal(call.file, null, args.join(" "));
+    assert.equal(call.stdin, `${PREFIX}\n\nq1`, args.join(" "));
+  }
+});
+
+test("other providers still receive the whole prompt on stdin", async () => {
+  const result = await new ShellProvider("cat", "cat").sendPrompt(`${PREFIX}\n\nq1`, { capture: true, stablePrefix: PREFIX });
+  assert.equal(result.capturedOutput, `${PREFIX}\n\nq1`);
 });

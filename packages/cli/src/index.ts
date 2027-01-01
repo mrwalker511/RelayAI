@@ -12,6 +12,8 @@ import {
   loadRelayConfig,
   DEFAULT_CACHED_PRICE_RATIO,
   buildPromptPayload,
+  isInsideRelayCall,
+  buildStablePrefix,
   buildStaticBlock,
   buildDynamicInput,
   checkTokenBudget,
@@ -233,6 +235,16 @@ async function safeGetStagedDiffAsync(): Promise<string> {
   }
 }
 
+/** An agent's hooks run these commands. Inside a call Relay made, they would loop or change that call's own session. */
+function skipInsideRelayCall(command: string): boolean {
+  if (!isInsideRelayCall()) return false;
+  process.stderr.write(`Skipped \`relay ${command}\`: this agent was started by Relay.\n`);
+  return true;
+}
+
+const PREFIX_SENT_SEPARATELY =
+  "[dry-run] STATIC_BLOCK and STATE_LAYER go in Claude's system prompt, where they can be cached. Only DYNAMIC_INPUT goes to stdin.\n";
+
 function buildZonesForAsk(
   prompt: string,
   baseRef: string,
@@ -357,6 +369,7 @@ program.command("init").description("Initialize Relay in the current repository.
 
 const session = program.command("session").description("Manage Relay sessions.");
 session.command("start").description("Start a git-anchored Relay session.").action(() => {
+  if (skipInsideRelayCall("session start")) return;
   ensureRelayDir();
   const cfg = readRelayConfig();
   const trackedPaths = listTrackedFiles();
@@ -541,6 +554,7 @@ program.command("ask")
         ...ledgerFields
       });
       process.stderr.write(`[dry-run] ${provider.commandLine} < <relay-payload>\n`);
+      if (provider.sendsPrefixSeparately) process.stderr.write(PREFIX_SENT_SEPARATELY);
       console.log("---BEGIN RELAY PAYLOAD---");
       console.log(payload);
       console.log("---END RELAY PAYLOAD---");
@@ -567,6 +581,7 @@ program.command("ask")
       const output: Buffer[] = [];
       const recording = cfg.recording.enabled && cfg.audit.enabled;
       const result = await provider.sendPrompt(payload, {
+        stablePrefix: buildStablePrefix(zones),
         capture: options.measure,
         ...(recording ? { onOutput: (chunk: Buffer) => { output.push(chunk); } } : {})
       }).catch((error: unknown) => {
@@ -825,13 +840,14 @@ cache.command("warm")
 
     if (options.dryRun) {
       process.stderr.write(`[dry-run] ${provider.commandLine} < <relay-payload>\n`);
+      if (provider.sendsPrefixSeparately) process.stderr.write(PREFIX_SENT_SEPARATELY);
       console.log("---BEGIN RELAY PAYLOAD---");
       console.log(payload);
       console.log("---END RELAY PAYLOAD---");
       return;
     }
 
-    const warmResult = await provider.sendPrompt(payload);
+    const warmResult = await provider.sendPrompt(payload, { stablePrefix: buildStablePrefix(zones) });
     process.exit(warmResult.exitCode);
   });
 
@@ -877,6 +893,7 @@ gc.command("status").description("Show GC configuration.").action(() => {
 });
 
 gc.command("run").description("Compact session history into semantic state using the configured GC command.").action(async () => {
+  if (skipInsideRelayCall("gc run")) return;
   ensureRelayDir();
   const cfg = readRelayConfig();
   const rawPath = join(relayDir, "memory", "session.raw.md");

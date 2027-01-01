@@ -309,6 +309,7 @@
   sendPrompt(payload: string, opts?: SendPromptOptions): Promise&lt;ProviderResult&gt;;
 }
 </code></pre>
+<p>Agents that Relay starts get <code>RELAY_INSIDE_CALL=1</code>. Inside them, <code>relay gc run</code> and <code>relay session start</code> do nothing, so an agent&#39;s hooks cannot loop or reset your session.</p>
 <p><code>ShellProvider</code> implements this interface by spawning the configured command array and delivering the assembled payload — by default on <strong>stdin</strong>, or as an argv element when the command template contains a <code>{prompt}</code> placeholder (see below). The result carries the provider&#39;s exit code and, when <code>--measure</code> is used, its captured stdout.</p>
 <h3>Prompt delivery: stdin vs. <code>{prompt}</code> placeholder</h3>
 <p>Most CLIs read the prompt from stdin, which is the default. If any element of a provider&#39;s command array contains the literal token <code>{prompt}</code>, Relay instead substitutes the assembled payload into those elements and leaves stdin empty. Because Relay spawns the process directly (no shell), an argv-delivered prompt is injection-safe regardless of its contents.</p>
@@ -357,7 +358,17 @@
   }
 }
 </code></pre>
-<p>The <code>claude</code> CLI reads the prompt from stdin and responds in the terminal.</p>
+<p>Relay sends Claude the prompt in two parts:</p>
+<ul>
+<li><code>STATIC_BLOCK</code> and <code>STATE_LAYER</code> are added to Claude&#39;s system prompt with <code>--append-system-prompt-file</code>. Claude Code marks its system prompt for caching, so the next question can reuse them.</li>
+<li><code>DYNAMIC_INPUT</code> (your question and the diff) goes to stdin.</li>
+</ul>
+<p>Three things to know:</p>
+<ul>
+<li>This needs a Claude Code version that has <code>--append-system-prompt-file</code>. If you see an &quot;unknown option&quot; error, update Claude Code.</li>
+<li>If your command sets its own system prompt, or resumes a conversation (<code>--continue</code>, <code>--resume</code>, <code>--from-pr</code>), the whole prompt goes to stdin instead and is not reused between questions.</li>
+<li>A change to your rules, memory, or file list means the next call pays for the system prompt again. Cached text also expires after a while without use.</li>
+</ul>
 <blockquote>
 <p><strong>Warning: <code>--dangerously-skip-permissions</code></strong>
 This flag bypasses Claude Code&#39;s interactive tool-use confirmation prompts. Claude will execute file writes, shell commands, and other tools without asking. Only use it when:</p>

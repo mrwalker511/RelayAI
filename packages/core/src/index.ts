@@ -20,6 +20,7 @@ export * from "./memory/semantic-state.js";
 export * from "./memory/gc.js";
 export * from "./providers/provider.js";
 export * from "./providers/failures.js";
+export { isInsideRelayCall } from "./providers/nested-call.js";
 export * from "./providers/shell-provider.js";
 export * from "./providers/usage-parser.js";
 export * from "./tokens/tokenizer.js";

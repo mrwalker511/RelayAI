@@ -30,6 +30,9 @@ function tempGitWorkspace(): string {
   return cwd;
 }
 
+// These tests may themselves run inside an agent that Relay started.
+delete process.env.RELAY_INSIDE_CALL;
+
 function runRelay(args: string[], cwd = tempWorkspace()) {
   return {
     cwd,
@@ -738,6 +741,34 @@ test("relay gc run writes compactedMarkdown to session.compacted.md", { skip: ca
   const compacted = readFileSync(join(cwd, ".relay", "memory", "session.compacted.md"), "utf8");
   assert.match(compacted, /write compact tests/);
   assert.match(compacted, /# Compacted Session/);
+});
+
+test("relay commands run by an agent's hooks do nothing inside a call Relay made", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, () => {
+  const cwd = tempWorkspace();
+  assert.equal(runRelay(["init"], cwd).result.status, 0);
+  spawnSync("git", ["init", "-q"], { cwd });
+  assert.equal(runRelay(["session", "start"], cwd).result.status, 0);
+  const path = (...parts: string[]) => join(cwd, ".relay", ...parts);
+  const config = JSON.parse(readFileSync(path("config.json"), "utf8"));
+  // Stands in for an agent whose stop hook runs `relay gc run`, and logs each start.
+  const agent = `require("node:fs").appendFileSync(${JSON.stringify(path("starts"))}, "x");
+    if (require("node:fs").readFileSync(${JSON.stringify(path("starts"))}, "utf8").length > 4) process.exit(9);
+    for (const args of [["gc", "run"], ["session", "start"]]) {
+      const hook = require("node:child_process").spawnSync(process.execPath, [${JSON.stringify(relayBin)}, ...args], { encoding: "utf8" });
+      if (hook.status !== 0 || !hook.stderr.includes("Skipped")) process.exit(9);
+    }
+    process.stdout.write('{"current_goal":"done"}');`;
+  config.gc.command = [process.execPath, "-e", agent];
+  config.provider.commands = { agent: config.gc.command };
+  writeFileSync(path("config.json"), JSON.stringify(config));
+  writeFileSync(path("memory", "session.raw.md"), "# Raw Session History\nSome history here.");
+  const session = readFileSync(path("session.json"), "utf8");
+
+  assert.equal(runRelay(["ask", "hi", "--provider", "agent"], cwd).result.status, 0);
+  assert.equal(runRelay(["gc", "run"], cwd).result.status, 0);
+
+  assert.equal(readFileSync(path("starts"), "utf8"), "xx");
+  assert.equal(readFileSync(path("session.json"), "utf8"), session);
 });
 
 test("relay mcp get_project_context returns workspace cwd", { skip: canSpawnNode ? false : "nested Node execution is unavailable in this sandbox" }, async () => {

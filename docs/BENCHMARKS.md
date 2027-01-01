@@ -185,6 +185,42 @@ from random draws of the tasks, which shows how much it depends on a few of them
 
 ---
 
+## Comparing local models
+
+`pnpm run bench:local` shows which model on your `llama-server` reviews code best, and
+what thinking costs in time. Each setup gets the same 12 changes with one planted bug
+among three harmless edits, and has to name the function with the bug. Relay puts the
+change in the prompt, so the models need no tools.
+
+```bash
+pnpm build
+pnpm run bench:local                                     # list your server's models
+pnpm run bench:local -- --models qwen3,gemma4            # print the plan, send nothing
+pnpm run bench:local -- --models qwen3,gemma4 --run      # run it
+```
+
+Set `LLAMA_API_URL` first if the server is not on port 8080. Part of a model's name is
+enough when only one model matches.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--models` | none | Models to compare, separated by commas |
+| `--thinking` | `on,off` | Test with thinking `on`, `off`, or both |
+| `--repeat` | `1` | Times to run each review |
+| `--limit` | `12` | Run only the first reviews |
+| `--results` | new file in `.relay/bench/` | Where calls are saved. Name an existing file to continue it |
+
+- **One model at a time.** On a server that manages several models, the run unloads the
+  other models in the test first, so they do not compete for the graphics card.
+- **One warm-up call per setup** loads the model and is not counted.
+- **No answer counts as a missed bug.** That includes Relay's limit of 5 minutes per call.
+- **Guessing finds about 3 of 12.** Each change touches four functions.
+- **The report says when a gap could be luck.** With 12 reviews, a setup must be ahead on
+  at least 6 and behind on none before luck becomes an unlikely reason.
+- A model that ignores the thinking switch writes about as many tokens either way.
+
+---
+
 ## Caveats — read before quoting
 
 - **No control run without Relay.** The measured 72.7% compares the billed

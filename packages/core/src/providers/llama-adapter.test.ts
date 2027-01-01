@@ -151,3 +151,21 @@ test("a llama.cpp failure reaches the caller as a reason and exit code 1", async
     else process.env.LLAMA_API_URL = previous;
   }
 });
+
+test("LLAMA_THINKING turns the model's thinking on or off, and is left out when unset", async () => {
+  const sent = async (setting: string) => {
+    let result: Run | undefined;
+    let options: unknown;
+    await withServer((res) => res.end(ANSWER), async (url, seen) => {
+      result = await runAdapter(url, "x", false, { LLAMA_THINKING: setting });
+      options = seen.body?.chat_template_kwargs;
+    });
+    return { options, ...result! };
+  };
+  assert.deepEqual((await sent("on")).options, { enable_thinking: true });
+  assert.deepEqual((await sent("off")).options, { enable_thinking: false });
+  assert.equal((await sent("")).options, undefined);
+  const wrong = await sent("no");
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.stderr, /must be "on" or "off"/);
+});

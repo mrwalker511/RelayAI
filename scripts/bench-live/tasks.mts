@@ -260,6 +260,26 @@ export const TASKS: Task[] = Array.from({ length: questions.length }, (_, i) => 
   .flat()
   .filter((task): task is Task => task !== undefined);
 
+/**
+ * Review tasks for models without tools: Relay puts the change in the prompt, so nothing
+ * has to be looked up. The bugs of the fix tasks are reused here among decoys.
+ */
+const reviewOf = (id: string, inFunction: string, ...harmless: Array<keyof typeof HARMLESS>): ReviewTask => {
+  const fix = fixes.find((task) => task.id === `f-${id}`);
+  if (!fix) throw new Error(`No fix task f-${id}.`);
+  return review(`r-${id}`, { ...fix.bug, inFunction }, ...harmless);
+};
+
+export const REVIEW_TASKS: ReviewTask[] = [
+  ...reviews,
+  reviewOf("prompt-loop", "detectPromptLoop", "filterAuditLog", "checkTokenBudget", "measuredCacheHitRate"),
+  reviewOf("output-tail", "filterOutput", "estimateInputCost", "detectPromptLoop", "renderNewFile"),
+  reviewOf("nested-secret", "isLikelySecret", "summarizePrefixStability", "checkTokenBudget", "renderNewFile"),
+  reviewOf("base-config", "loadRelayConfig", "filterAuditLog", "measuredCacheHitRate", "detectPromptLoop"),
+  reviewOf("new-file-label", "summarizeDiff", "renderNewFile", "estimateInputCost", "summarizePrefixStability"),
+  reviewOf("stability-rate", "summarizePrefixStability", "measuredCacheHitRate", "filterAuditLog", "checkTokenBudget")
+];
+
 /** The text after the last "ANSWER:", or null when the model gave none. */
 export function finalAnswer(reply: string): string | null {
   return [...reply.matchAll(/ANSWER:[*_`\s]*(.+)/g)].at(-1)?.[1].trim() ?? null;
